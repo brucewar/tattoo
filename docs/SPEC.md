@@ -1,7 +1,7 @@
 # Tattoo 产品目标与分阶段需求规格
 
 - 状态：Accepted / 已确认（2026-11-28）
-- 版本：0.11
+- 版本：0.12
 - 日期：2026-11-28（Asia/Shanghai）
 - 项目：Tattoo
 - 代码仓库：[brucewar/tattoo](https://github.com/brucewar/tattoo)
@@ -304,3 +304,11 @@ AI 文章生成按当前微信公众号产出路径约束摘要：提示词要�
 详细行为、验收场景和安全设计统一见 [OpenSpec 账户安全](../openspec/changes/account-security/proposal.md)、[账户安全规格](../openspec/changes/account-security/specs/account-security/spec.md) 与 [设计](../openspec/changes/account-security/design.md)。修改密码、因子变更和会话撤销重新验证当前凭据；启用双重验证后，密码阶段不建立完整会话。恢复码仅一次展示、哈希保存、单次消费，重新生成废弃旧码。
 
 原有同源请求校验、会话恢复、未保存保护和部署恢复规则继续有效。普通部署密码重置保留已启用因子；明确的部署应急操作才可移除。备份恢复保留可解密的已启用因子，清除旧会话、挑战、待绑定与恢复码，避免一次性凭据复活。使用方式见[账户安全](ACCOUNT-SECURITY.md)，实际完成与验证按 [P14 实施清单](../openspec/changes/account-security/tasks.md) 和 [P14 验证记录](P14-VERIFICATION.md) 维护；单元、真实 PostgreSQL/API、浏览器、类型、构建、本地 Docker 恢复和生产 UI 验证已通过，真实手机扫码未执行，远程 GHCR 发布结果由对应标签流水线记录，变更保持 active。不能以界面或标准向量检查代替真实数据库、容器与手机 App 结果。
+
+## 16. 工作台交互分层与页面职责（2026-11-28，已确认）
+
+用户确认详情和账号编辑改侧边抽屉，编辑页 AI 改为可与正文同时操作的非模态侧栏，确认类保留弹窗，手机导航从左侧展开。资料和模型页面同时整理配置、内容、当前结果和历史任务的职责，避免并列堆叠；保留所有未保存、选区、迟到候选、秘密和会话恢复约束。
+
+详细范围、可观察场景与任务见 [OpenSpec 交互整理](../openspec/changes/refine-workspace-interactions/proposal.md)、[规格](../openspec/changes/refine-workspace-interactions/specs/workspace-interactions/spec.md)、[设计](../openspec/changes/refine-workspace-interactions/design.md) 和[实施清单](../openspec/changes/refine-workspace-interactions/tasks.md)，实际本地结果见 [P15 验证记录](P15-VERIFICATION.md)。本轮不扩展后端、自动调度或真实外部调用，保留浏览器演示模式。本地实现、镜像发布和 NAS 实机更新分别记录。
+
+2026-11-29，用户进一步确认两页只保留简短反馈，完整任务详情统一到任务记录，并接入既有 Logo 和 favicon。增量范围与验收见 [页面聚焦与品牌接入](../openspec/changes/focus-settings-and-brand/proposal.md)及其[实施清单](../openspec/changes/focus-settings-and-brand/tasks.md)。

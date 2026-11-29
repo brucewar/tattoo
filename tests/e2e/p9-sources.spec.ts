@@ -62,7 +62,20 @@ async function openSources(page: Page) {
   if (await openNavigation.isVisible()) await openNavigation.click();
   await page.getByRole('button', { name: '资料', exact: true }).click();
   await expect(page.getByRole('heading', { name: '资料', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Tavily 搜索配置', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '已保存资料', exact: true })).toBeVisible();
+}
+
+async function acquire(page: Page, mode: 'url' | 'search' = 'url') {
+  await page.getByRole('button', { name: '获取资料', exact: true }).click();
+  await page
+    .getByRole('button', { name: mode === 'url' ? '链接采集' : '搜索资料', exact: true })
+    .click();
+  return page.getByLabel(mode === 'url' ? '链接采集' : '搜索资料', { exact: true });
+}
+
+async function openRss(page: Page) {
+  await page.getByRole('button', { name: 'RSS 订阅', exact: true }).click();
+  return page.getByRole('dialog', { name: 'RSS 订阅', exact: true });
 }
 
 async function apiData<T>(page: Page, path: string): Promise<T> {
@@ -108,7 +121,7 @@ async function finishSourceJob(page: Page, id: string): Promise<SourceJob> {
   expect(job.state, job.error ?? '资料任务应成功').toBe('SUCCEEDED');
   await expect(
     page
-      .getByRole('region', { name: '本次资料任务', exact: true })
+      .getByRole('region', { name: '资料获取状态', exact: true })
       .getByText('已完成', { exact: true }),
   ).toBeVisible();
   return job;
@@ -123,7 +136,7 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
   await openSources(page);
   const initial = await apiData<PageData<SourceSummary>>(page, '/sources?pageSize=100');
   const before = await audit();
-  const urlRegion = page.getByRole('region', { name: '链接采集', exact: true });
+  const urlRegion = await acquire(page);
   await urlRegion.getByLabel('原文链接', { exact: true }).fill(base() + '/sources/article#read');
   const urlJob = await finishSourceJob(
     page,
@@ -135,7 +148,8 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
   expect(original.url).toBe(base() + '/sources/article');
   expect(original.text).toContain('这是第 1 版已采集的正文参考');
   expect(original.contentKind).toBe('article');
-  const task = page.getByRole('region', { name: '本次资料任务', exact: true });
+  await page.getByRole('button', { name: '查看任务详情', exact: true }).click();
+  const task = page.getByRole('dialog', { name: '资料任务详情', exact: true });
   await task.getByRole('button', { name: '查看资料 1', exact: true }).click();
   const detail = page.getByRole('dialog', { name: '资料详情', exact: true });
   await expect(detail.getByLabel('已保存资料内容', { exact: true })).toContainText(
@@ -145,9 +159,11 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
     'href',
     original.url,
   );
-  await detail.getByRole('button', { name: '关闭', exact: true }).click();
+  await detail.getByRole('button', { name: '返回任务详情', exact: true }).click();
+  await task.getByRole('button', { name: '关闭面板', exact: true }).click();
+  await openSources(page);
 
-  const rss = page.getByRole('region', { name: 'RSS 订阅', exact: true });
+  const rss = await openRss(page);
   const name = '浏览器 RSS-' + randomUUID().slice(0, 6);
   await rss.getByLabel('RSS 地址', { exact: true }).fill(base() + '/sources/feed');
   await rss.getByLabel('订阅名称（可选）', { exact: true }).fill(name);
@@ -172,6 +188,7 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
   expect((await apiData<Source>(page, '/sources/' + articleId)).contentHash).toBe(
     original.contentHash,
   );
+  await openRss(page);
   const repeated = await finishSourceJob(page, (await startSourceJob(page, pull)).id);
   expect(repeated.result).toMatchObject({ created: 0, updated: 0 });
   const summaries = await apiData<PageData<SourceSummary>>(page, '/sources?pageSize=100');
@@ -189,14 +206,16 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
   await expect(detail.getByLabel('已保存资料内容', { exact: true })).toContainText('第二条RSS摘要');
   await detail.getByRole('button', { name: '关闭', exact: true }).click();
 
-  page.once('dialog', (confirmation) => confirmation.accept());
+  await openRss(page);
+  await rss.getByRole('button', { name: '取消订阅：' + feed.title, exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: '取消 RSS 订阅？', exact: true });
   const [removed] = await Promise.all([
     page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/sources/feeds/' + feed.id) &&
         response.request().method() === 'DELETE',
     ),
-    rss.getByRole('button', { name: '取消订阅：' + feed.title, exact: true }).click(),
+    confirmation.getByRole('button', { name: '取消订阅', exact: true }).click(),
   ]);
   expect(removed.ok()).toBe(true);
   await expect(pull).toHaveCount(0);
@@ -212,6 +231,7 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
 test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再采用保存', async ({ page }) => {
   await login(page);
   await openSources(page);
+  await page.getByRole('button', { name: '搜索设置', exact: true }).click();
   const config = page.getByRole('region', { name: 'Tavily 搜索配置', exact: true });
   const before = await audit();
   const secret = 'p9-browser-tavily-key';
@@ -230,8 +250,12 @@ test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再
   expect((await saved.json()).data as SourceSearchConfig).toMatchObject({ hasApiKey: true });
   await expect(config.getByLabel('Tavily API Key', { exact: true })).toHaveValue('');
   expect((await audit()).calls.search).toBe(before.calls.search);
+  await page
+    .getByRole('dialog', { name: '搜索设置', exact: true })
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
   const sourceCount = (await apiData<PageData<SourceSummary>>(page, '/sources')).total;
-  const search = page.getByRole('region', { name: '搜索资料', exact: true });
+  const search = await acquire(page, 'search');
   await search.getByLabel('搜索词', { exact: true }).fill('明确选择后用于写作的资料');
   const searched = await finishSourceJob(
     page,
@@ -241,14 +265,19 @@ test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再
   expect(searched.result!.items).toHaveLength(2);
   expect(searched.result!.sourceIds).toEqual([]);
   expect((await apiData<PageData<SourceSummary>>(page, '/sources')).total).toBe(sourceCount);
+  await page.getByRole('button', { name: '查看任务详情', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: '资料任务详情', exact: true })
+    .getByRole('button', { name: '采集搜索结果：第二篇公开资料', exact: true })
+    .click();
   const collected = await finishSourceJob(
     page,
     (
       await startSourceJob(
         page,
         page
-          .getByRole('region', { name: '本次资料任务', exact: true })
-          .getByRole('button', { name: '采集搜索结果：第二篇公开资料', exact: true }),
+          .getByRole('dialog', { name: '获取资料', exact: true })
+          .getByRole('button', { name: '采集链接', exact: true }),
       )
     ).id,
   );
@@ -267,7 +296,7 @@ test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再
   await page.getByRole('button', { name: '内容', exact: true }).click();
   await page.getByRole('button', { name: '新建文章', exact: true }).click();
   await page.getByRole('button', { name: 'AI 写文章', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'AI 写文章', exact: true });
+  const dialog = page.getByRole('complementary', { name: 'AI 写文章', exact: true });
   await dialog
     .getByRole('region', { name: '选择已保存资料', exact: true })
     .getByRole('checkbox', { name: '选择资料：' + source.title, exact: true })
@@ -318,7 +347,7 @@ test('搜索提交响应断线后复用原请求，存储不可用时不提交�
   await configureSearch(page);
   await openSources(page);
   const before = await audit();
-  const search = page.getByRole('region', { name: '搜索资料', exact: true });
+  let search = await acquire(page, 'search');
   await search.getByLabel('搜索词', { exact: true }).fill('响应丢失-' + randomUUID());
   let committed: SourceJob | undefined;
   let originalKey = '';
@@ -362,6 +391,7 @@ test('搜索提交响应断线后复用原请求，存储不可用时不提交�
   expect(recovered.id).toBe(committed!.id);
   await finishSourceJob(page, recovered.id);
   expect((await audit()).calls.search).toBe(before.calls.search + 1);
+  search = await acquire(page, 'search');
   await search.getByLabel('搜索词', { exact: true }).fill('不允许存储时不能搜索');
   await expect(search.getByRole('button', { name: '搜索 Tavily', exact: true })).toBeEnabled();
   await page.evaluate(() => {
@@ -389,7 +419,7 @@ test.describe('窄屏资料管理', () => {
   test('采集按钮和来源详情可达，页面没有横向溢出', async ({ page }, testInfo) => {
     await login(page);
     await openSources(page);
-    const region = page.getByRole('region', { name: '链接采集', exact: true });
+    const region = await acquire(page);
     await region.getByLabel('原文链接', { exact: true }).fill(base() + '/sources/article?mobile=1');
     const button = region.getByRole('button', { name: '采集链接', exact: true });
     await button.scrollIntoViewIfNeeded();
@@ -401,13 +431,14 @@ test.describe('窄屏资料管理', () => {
       scroll: document.documentElement.scrollWidth,
     }));
     expect(size.scroll).toBeLessThanOrEqual(size.width);
+    await page.getByRole('button', { name: '查看任务详情', exact: true }).click();
     await page
-      .getByRole('region', { name: '本次资料任务', exact: true })
+      .getByRole('dialog', { name: '资料任务详情', exact: true })
       .getByRole('button', { name: '查看资料 1', exact: true })
       .click();
     const detail = page.getByRole('dialog', { name: '资料详情', exact: true });
     await expect(detail.getByLabel('已保存资料内容', { exact: true })).toContainText('正文参考');
-    const close = detail.getByRole('button', { name: '关闭', exact: true });
+    const close = detail.getByRole('button', { name: '关闭面板', exact: true });
     await close.scrollIntoViewIfNeeded();
     await expect(close).toBeVisible();
     size = await page.evaluate(() => ({

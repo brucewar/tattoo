@@ -1,7 +1,7 @@
 # Tattoo 分阶段实施计划
 
 - 状态：Accepted / 已确认（2026-11-28）
-- 版本：0.11（2026-11-28）
+- 版本：0.12（2026-11-28）
 - 项目：Tattoo；仓库：[brucewar/tattoo](https://github.com/brucewar/tattoo)
 - 依据：[SPEC](SPEC.md) v0.11、[技术设计](ARCHITECTURE.md)
 - 进度规则：仅有代码不算完成；通过对应验收并记录证据后才能勾选。
@@ -244,6 +244,17 @@ P9 的实现与本机证据见 [验证记录](P9-VERIFICATION.md)，P10 保持�
 
 详细范围见 [SPEC 第 15 节](SPEC.md#15-单管理员账户安全2026-11-28已确认)、[OpenSpec 提案](../openspec/changes/account-security/proposal.md)、[设计](../openspec/changes/account-security/design.md) 和 [实施清单](../openspec/changes/account-security/tasks.md)。使用方式见[账户安全](ACCOUNT-SECURITY.md)，实际结果见 [P14 验证记录](P14-VERIFICATION.md)。真实手机 App 扫码、目标部署环境与镜像发布证据分开记录；不把旧阶段的验证直接当作本次账户安全验收。
 
+### P15 工作台交互分层与页面职责
+
+用户于 2026-11-28 确认详情/账号编辑侧边抽屉、编辑器非模态 AI 侧栏、确认弹窗与手机左侧导航，并指出资料/模型页混入配置和历史任务的问题。
+
+- [x] 建立可访问 Sheet，迁移详情、账号编辑、历史预览、独立主题创作和手机导航。
+- [x] 实现 AI 与正文同时操作、收起恢复、模式草稿、迟到候选与未保存保护。
+- [x] 整理资料、模型与任务记录职责，复用现有分页接口和安全恢复逻辑。
+- [x] 完成类型、正式/演示构建、浏览器与既有任务回归，分别记录实际结果。
+
+详细范围见 [SPEC 第 16 节](SPEC.md#16-工作台交互分层与页面职责2026-11-28已确认) 和 [OpenSpec 交互整理](../openspec/changes/refine-workspace-interactions/proposal.md)，实际检查见 [P15 验证记录](P15-VERIFICATION.md)。本地源码修改不等同于新镜像发布或 NAS 已升级，品牌资产接入单列。
+
 ## GitHub Pages 演示（2026-11-28）
 
 - [x] 复用工作台，增加独立静态演示构建、浏览器内文章与修订、固定 AI 示例及重置入口。
@@ -274,6 +285,10 @@ P9 的实现与本机证据见 [验证记录](P9-VERIFICATION.md)，P10 保持�
 - 原有代码在需求定稿前产生：只视作候选脚手架，测试和验收从零记录。
 
 ## 变更记录
+
+2026-11-29：用户确认资料与模型配置页继续聚焦、任务详情集中到任务记录，并正式接入已有 Logo 和 favicon；按[增量清单](../openspec/changes/focus-settings-and-brand/tasks.md)实施与验证。
+
+2026-11-28，v0.12：用户确认按场景划分抽屉、非模态 AI 侧栏与确认弹窗，并整理资料/模型/任务页面职责；保留移动端、未保存、迟到候选和演示边界，按 P15 OpenSpec 推进。
 
 2026-11-28，v0.11：用户确认单管理员账户安全范围，增加网页改密、通用 TOTP、一次性恢复码和退出其他会话；P14 按独立 OpenSpec 记录需求与验证，不扩大到多用户、邮件或短信。
 

@@ -13,6 +13,18 @@ test('demo works below the Pages base without a backend', async ({ page }) => {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('./');
   await expect(page.getByText('在线演示 ·', { exact: false })).toBeVisible();
+  const mark = page.locator('.sidebar .brand-symbol');
+  await expect(mark).toHaveJSProperty('complete', true);
+  expect(await mark.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  const iconUrls = await page
+    .locator('link[rel="icon"], link[rel="apple-touch-icon"]')
+    .evaluateAll((links) => links.map((link) => (link as HTMLLinkElement).href));
+  for (const iconUrl of iconUrls) {
+    expect(new URL(iconUrl).pathname).toMatch(
+      new RegExp(`^${process.env.TATTOO_PAGES_BASE ?? '/'}`),
+    );
+    expect((await page.request.get(iconUrl)).ok()).toBe(true);
+  }
   await page.getByRole('button', { name: /把一个主题，变成一篇有封面的文章/ }).click();
   await expect(page.getByRole('img', { name: '文章封面', exact: true })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('demo-editor.png'), fullPage: true });
@@ -30,7 +42,7 @@ test('demo works below the Pages base without a backend', async ({ page }) => {
   await page.getByRole('button', { name: '修订历史', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('把一个主题，变成一篇有封面的文章');
   await page.keyboard.press('Escape');
-  for (const label of ['资料', '投递记录', '公众号账号', '模型配置', '账户安全']) {
+  for (const label of ['资料', '任务记录', '公众号账号', '模型配置', '账户安全']) {
     await page
       .getByRole('navigation', { name: '工作台导航' })
       .getByRole('button', { name: label, exact: true })

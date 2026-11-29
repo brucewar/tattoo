@@ -8,11 +8,13 @@ export function SearchSettings({
   blocked,
   onDirty,
   onSaved,
+  onPendingChange,
 }: {
   config: SourceSearchConfig | null;
   blocked: boolean;
   onDirty: (value: boolean) => void;
   onSaved: (value: SourceSearchConfig) => void;
+  onPendingChange?: (value: boolean) => void;
 }) {
   const [values, setValues] = useState<SourceSearchConfigInput>({
     baseUrl: config?.baseUrl ?? 'https://api.tavily.com',
@@ -35,6 +37,7 @@ export function SearchSettings({
       return;
     }
     setPending(true);
+    onPendingChange?.(true);
     setError('');
     setNotice('');
     try {
@@ -49,10 +52,11 @@ export function SearchSettings({
       setError(errorMessage(failure));
     } finally {
       setPending(false);
+      onPendingChange?.(false);
     }
   }
   return (
-    <section className="surface source-panel" aria-label="Tavily 搜索配置">
+    <section className="source-settings-panel" aria-label="Tavily 搜索配置">
       <div className="source-heading">
         <h2>Tavily 搜索配置</h2>
         <Tag>{config?.hasApiKey ? '已保存密钥' : '未配置密钥'}</Tag>

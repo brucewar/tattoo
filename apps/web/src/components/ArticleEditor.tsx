@@ -43,7 +43,7 @@ export function ArticleEditor({
   const [linkOpen, setLinkOpen] = useState(false);
   const [revisionActive, setRevisionActive] = useState(false);
   const [deliveryActive, setDeliveryActive] = useState(false);
-  const [aiActive, setAiActive] = useState(false);
+  const [aiDirty, setAiDirty] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
   const bodyFile = useRef<HTMLInputElement>(null);
@@ -52,7 +52,7 @@ export function ArticleEditor({
   const uploadHandler = useRef<(file: File, cover: boolean) => void>(() => undefined);
   const dirty = fingerprint(draft) !== baseline;
   const busy = saving || uploading;
-  const overlayActive = revisionActive || deliveryActive || linkOpen || aiActive;
+  const overlayActive = revisionActive || deliveryActive || linkOpen;
   const editor = useEditor({
     extensions: [
       WritingKit.configure({
@@ -133,19 +133,19 @@ export function ArticleEditor({
     };
   }, []);
   useEffect(() => {
-    onDirtyChange(dirty || busy);
+    onDirtyChange(dirty || busy || aiDirty);
     return () => onDirtyChange(false);
-  }, [dirty, busy, onDirtyChange]);
+  }, [dirty, busy, aiDirty, onDirtyChange]);
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (dirty || busy) {
+      if (dirty || busy || aiDirty) {
         event.preventDefault();
         event.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', beforeUnload);
     return () => window.removeEventListener('beforeunload', beforeUnload);
-  }, [dirty, busy]);
+  }, [dirty, busy, aiDirty]);
   useEffect(() => {
     editor?.setEditable(!busy && !loading && !overlayActive, false);
   }, [editor, busy, loading, overlayActive]);
@@ -280,8 +280,8 @@ export function ArticleEditor({
   };
   const back = () => {
     if (
-      (dirty || busy) &&
-      !window.confirm('文章有未保存修改或正在处理的操作。确定离开并放弃本地编辑吗？')
+      (dirty || busy || aiDirty) &&
+      !window.confirm('文章有未保存修改、AI 助手有待处理输入或请求。确定离开当前编辑页吗？')
     )
       return;
     onBack();
@@ -330,7 +330,7 @@ export function ArticleEditor({
           <ArticleRevisionActions
             article={article}
             dirty={dirty}
-            busy={busy || loading || deliveryActive || linkOpen || aiActive}
+            busy={busy || loading || deliveryActive || linkOpen}
             onNotice={setNotice}
             onError={setError}
             onActivityChange={setRevisionActive}
@@ -338,7 +338,7 @@ export function ArticleEditor({
           <ArticleDelivery
             article={article}
             dirty={dirty}
-            busy={busy || loading || revisionActive || linkOpen || aiActive}
+            busy={busy || loading || revisionActive || linkOpen}
             remoteWritesEnabled={remoteWritesEnabled}
             onNotice={setNotice}
             onInspectRecords={onInspectRecords}
@@ -397,106 +397,101 @@ export function ArticleEditor({
           </Button>
         </Tooltip>
       </div>
-      <div hidden={focusMode}>
-        <ArticleGeneration
-          articleId={article?.id ?? id}
-          draft={draft}
-          editor={editor}
-          disabled={
-            busy ||
-            loading ||
-            revisionActive ||
-            deliveryActive ||
-            linkOpen ||
-            Boolean(id && !article)
-          }
-          onActivityChange={setAiActive}
-          onAdoptArticle={(result) => {
-            editor?.commands.setContent(result.document, { emitUpdate: false });
-            setDraft((current) => ({
-              ...current,
-              title: result.title,
-              digest: result.digest,
-              document: result.document,
-            }));
-          }}
-          onAdoptCover={(coverId) => setDraft((current) => ({ ...current, coverId }))}
-          onNotice={setNotice}
-          onConfigureModels={onConfigureModels}
-        />
-      </div>
-      {error && (
-        <Alert
-          type="error"
-          showIcon
-          message={error}
-          action={
-            conflict ? (
-              <Button size="small" onClick={() => void reloadLatest()}>
-                加载最新修订
-              </Button>
-            ) : id && !article ? (
-              <Button size="small" onClick={() => setLoadAttempt((value) => value + 1)}>
-                重新加载文章
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
-      {notice && <Alert type="info" showIcon message={notice} />}
-      {loading ? (
-        <div className="surface loading-panel">
-          <Spin />
-          <p className="secondary">正在读取已保存内容…</p>
-        </div>
-      ) : id && !article ? (
-        <div className="surface loading-panel">
-          <p className="secondary">暂时无法打开文章，请重新加载。</p>
-        </div>
-      ) : (
-        <div className={`article-layout${!metadataOpen || focusMode ? ' without-metadata' : ''}`}>
-          <section className="surface writing-surface" aria-label="文章编辑器">
-            <div className="article-title-field">
-              <label htmlFor="article-title">标题</label>
-              <Input.TextArea
-                id="article-title"
-                className="article-title-input"
-                rows={1}
-                value={draft.title}
-                placeholder="未命名文章"
+      <ArticleGeneration
+        hidden={focusMode}
+        articleId={article?.id ?? id}
+        draft={draft}
+        editor={editor}
+        disabled={
+          busy || loading || revisionActive || deliveryActive || linkOpen || Boolean(id && !article)
+        }
+        onDirtyChange={setAiDirty}
+        onAdoptArticle={(result) => {
+          editor?.commands.setContent(result.document, { emitUpdate: false });
+          setDraft((current) => ({
+            ...current,
+            title: result.title,
+            digest: result.digest,
+            document: result.document,
+          }));
+        }}
+        onAdoptCover={(coverId) => setDraft((current) => ({ ...current, coverId }))}
+        onNotice={setNotice}
+        onConfigureModels={onConfigureModels}
+      >
+        {error && (
+          <Alert
+            type="error"
+            showIcon
+            message={error}
+            action={
+              conflict ? (
+                <Button size="small" onClick={() => void reloadLatest()}>
+                  加载最新修订
+                </Button>
+              ) : id && !article ? (
+                <Button size="small" onClick={() => setLoadAttempt((value) => value + 1)}>
+                  重新加载文章
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+        {notice && <Alert type="info" showIcon message={notice} />}
+        {loading ? (
+          <div className="surface loading-panel">
+            <Spin />
+            <p className="secondary">正在读取已保存内容…</p>
+          </div>
+        ) : id && !article ? (
+          <div className="surface loading-panel">
+            <p className="secondary">暂时无法打开文章，请重新加载。</p>
+          </div>
+        ) : (
+          <div className={`article-layout${!metadataOpen || focusMode ? ' without-metadata' : ''}`}>
+            <section className="surface writing-surface" aria-label="文章编辑器">
+              <div className="article-title-field">
+                <label htmlFor="article-title">标题</label>
+                <Input.TextArea
+                  id="article-title"
+                  className="article-title-input"
+                  rows={1}
+                  value={draft.title}
+                  placeholder="未命名文章"
+                  disabled={busy || overlayActive}
+                  onChange={(event) => update('title', event.target.value)}
+                />
+              </div>
+              <label className="body-label">正文</label>
+              <ArticleToolbar
+                editor={editor}
                 disabled={busy || overlayActive}
-                onChange={(event) => update('title', event.target.value)}
+                onImage={() => bodyFile.current?.click()}
+                onLink={() => {
+                  setLinkOpen(true);
+                }}
+              />
+              <EditorContent editor={editor} className="article-editor" />
+              <div className="editor-footnote">
+                <span>支持标题、列表、引用、代码与图片；粘贴内容使用统一排版。</span>
+                <span>
+                  保存快捷键 <kbd>Ctrl / ⌘ S</kbd>
+                </span>
+              </div>
+            </section>
+            <div id="article-metadata-panel" hidden={!metadataOpen || focusMode}>
+              <ArticleMetadata
+                draft={draft}
+                article={article}
+                disabled={busy || overlayActive}
+                onChange={update}
+                onCover={() => coverFile.current?.click()}
+                onRemoveCover={() => setDraft((current) => ({ ...current, coverId: null }))}
               />
             </div>
-            <label className="body-label">正文</label>
-            <ArticleToolbar
-              editor={editor}
-              disabled={busy || overlayActive}
-              onImage={() => bodyFile.current?.click()}
-              onLink={() => {
-                setLinkOpen(true);
-              }}
-            />
-            <EditorContent editor={editor} className="article-editor" />
-            <div className="editor-footnote">
-              <span>支持标题、列表、引用、代码与图片；粘贴内容使用统一排版。</span>
-              <span>
-                保存快捷键 <kbd>Ctrl / ⌘ S</kbd>
-              </span>
-            </div>
-          </section>
-          <div id="article-metadata-panel" hidden={!metadataOpen || focusMode}>
-            <ArticleMetadata
-              draft={draft}
-              article={article}
-              disabled={busy || overlayActive}
-              onChange={update}
-              onCover={() => coverFile.current?.click()}
-              onRemoveCover={() => setDraft((current) => ({ ...current, coverId: null }))}
-            />
           </div>
-        </div>
-      )}
+        )}
+      </ArticleGeneration>
       <input
         ref={bodyFile}
         type="file"

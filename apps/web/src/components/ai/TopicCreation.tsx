@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Empty, Input, Modal, Pagination, Spin, Steps } from '../ui';
+import { Alert, Button, Empty, Input, Sheet, Pagination, Spin, Steps } from '../ui';
 import type { AiModels, TopicCreationTask } from '@tattoo/contracts';
 import { api, ApiError, errorMessage, jsonRequest, requestId } from '../../api';
 import { date, type Page } from '../../ui';
@@ -60,11 +60,13 @@ export function TopicCreation({
   onClose,
   onOpenArticle,
   onConfigureModels,
+  onDirtyChange,
 }: {
   open: boolean;
   onClose: () => void;
   onOpenArticle: (id: string) => void;
   onConfigureModels: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [pending, setPending] = useState<PendingRequest | null>(readPending);
   const [topic, setTopic] = useState(() => {
@@ -72,6 +74,7 @@ export function TopicCreation({
     return stored?.action === 'create' ? stored.topic : '';
   });
   const [selected, setSelected] = useState<string | null>(readSelected);
+  const [submittedTopic, setSubmittedTopic] = useState('');
   const [task, setTask] = useState<TopicCreationTask | null>(null);
   const [items, setItems] = useState<TopicCreationTask[]>([]);
   const [page, setPage] = useState(1);
@@ -85,6 +88,20 @@ export function TopicCreation({
   const [loadError, setLoadError] = useState('');
   const [version, setVersion] = useState(0);
   const submitting = useRef(false);
+  const dirty =
+    Boolean(topic.trim()) &&
+    topic.trim() !== submittedTopic &&
+    !(pending?.action === 'create' && topic.trim() === pending.topic);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   useEffect(() => {
     if (!open) return;
@@ -191,6 +208,7 @@ export function TopicCreation({
         },
       );
       selectTask(result);
+      if (action.action === 'create') setSubmittedTopic(action.topic);
       setPending(null);
       try {
         if (sessionStorage.getItem(pendingKey) === serialized)
@@ -230,10 +248,11 @@ export function TopicCreation({
   const configured = Boolean(models?.text && models.image);
   const active = Boolean(task && generationPending(task));
   return (
-    <Modal open={open} title="主题创作" width={820} footer={null} onCancel={onClose}>
+    <Sheet open={open} title="主题创作" width={820} footer={null} onCancel={onClose}>
       <p className="secondary">
         输入一个主题，AI 自动构思文章并根据内容生成封面，完成后保存为可编辑的新稿件。
       </p>
+      <p className="form-note">收起面板会保留本页输入，已提交的任务会在后台继续。</p>
       <label className="form-field">
         创作主题
         <Input.TextArea
@@ -412,6 +431,6 @@ export function TopicCreation({
           />
         )}
       </section>
-    </Modal>
+    </Sheet>
   );
 }

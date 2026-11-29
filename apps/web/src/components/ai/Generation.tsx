@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Spin, Tag } from '../ui';
+import { Alert, Button, Input, Sheet, Spin, Tag } from '../ui';
 import type {
   AiGenerationJob,
   AiGenerationKind,
@@ -169,7 +169,7 @@ export function GenerationProgress({ job }: { job: AiGenerationJob }) {
 export function GenerationDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const { job, error, loading, refresh } = useGenerationJob(id);
   return (
-    <Modal open title="生成任务详情" width={760} footer={null} onCancel={onClose}>
+    <Sheet open title="生成任务详情" width={760} footer={null} onCancel={onClose}>
       {error && <Alert type="error" showIcon message={error} />}
       {!job && loading && (
         <div className="loading-panel">
@@ -195,6 +195,6 @@ export function GenerationDetail({ id, onClose }: { id: string; onClose: () => v
         </Button>
         <Button onClick={onClose}>关闭</Button>
       </div>
-    </Modal>
+    </Sheet>
   );
 }

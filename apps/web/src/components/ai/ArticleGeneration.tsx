@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Input, Modal, Radio } from '../ui';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { X } from '@phosphor-icons/react';
+import { Alert, Button, Input, Radio } from '../ui';
 import type { Editor } from '@tiptap/react';
 import type {
   AiGenerationInput,
@@ -12,7 +13,6 @@ import type {
 } from '@tattoo/contracts';
 import { aiGenerationInput } from '@tattoo/contracts';
 import { api, ApiError, errorMessage, jsonRequest, requestId } from '../../api';
-import { fingerprint } from '../article/model';
 import { SourcePicker } from '../sources/SourcePicker';
 import {
   GenerationProgress,
@@ -26,6 +26,7 @@ type RewriteScope = 'document' | 'selection';
 type AdoptionContext = {
   fingerprint: string;
   document: string;
+  coverId: string | null;
   scope: RewriteScope;
   from: number;
   to: number;
@@ -33,6 +34,7 @@ type AdoptionContext = {
 };
 type StoredTask = { id: string; scope: RewriteScope };
 type PendingTask = { input: AiGenerationInput; scope: RewriteScope };
+type SelectionSnapshot = { from: number; to: number; document: string; text: string };
 
 const labels: Record<CreationKind, string> = {
   ARTICLE: 'AI 写文章',
@@ -78,62 +80,212 @@ function hasDocumentContent(node: DocumentNode): boolean {
   return (node.content ?? []).some(hasDocumentContent);
 }
 
-export function ArticleGeneration({
-  articleId,
-  draft,
-  editor,
-  disabled,
-  onActivityChange,
-  onAdoptArticle,
-  onAdoptCover,
-  onNotice,
-  onConfigureModels,
-}: {
+function articleContentFingerprint(draft: ArticleInput, document: DocumentNode) {
+  return JSON.stringify({ title: draft.title, digest: draft.digest, document });
+}
+
+type GenerationProps = {
   articleId: string | null;
   draft: ArticleInput;
   editor: Editor | null;
   disabled: boolean;
-  onActivityChange: (active: boolean) => void;
   onAdoptArticle: (result: Extract<AiGenerationResult, { type: 'article' }>) => void;
   onAdoptCover: (assetId: string) => void;
   onNotice: (text: string) => void;
   onConfigureModels: () => void;
+};
+
+export function ArticleGeneration({
+  children,
+  hidden = false,
+  onDirtyChange,
+  ...props
+}: GenerationProps & {
+  children: ReactNode;
+  hidden?: boolean;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const [kind, setKind] = useState<CreationKind | null>(null);
-  const [prompt, setPrompt] = useState('');
-  const [references, setReferences] = useState('');
-  const [sourceIds, setSourceIds] = useState<string[]>([]);
-  const [scope, setScope] = useState<RewriteScope>('document');
-  const [selectedText, setSelectedText] = useState('');
-  const [jobScope, setJobScope] = useState<RewriteScope>('document');
+  const [activations, setActivations] = useState<Partial<Record<CreationKind, SelectionSnapshot>>>(
+    {},
+  );
+  const [dirtyModes, setDirtyModes] = useState<Partial<Record<CreationKind, boolean>>>({});
+  const panel = useRef<HTMLDivElement>(null);
+  const open = Boolean(kind) && !hidden;
+  const reportDirty = useCallback((mode: CreationKind, value: boolean) => {
+    setDirtyModes((current) => (current[mode] === value ? current : { ...current, [mode]: value }));
+  }, []);
+  const dirty = Object.values(dirtyModes).some(Boolean);
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
+
+  const focusBody = () => {
+    props.editor?.chain().focus().scrollIntoView().run();
+  };
+  const focusAssistant = () => {
+    if (panel.current) panel.current.scrollTop = 0;
+    panel.current?.focus();
+    panel.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
+  };
+  function start(value: CreationKind) {
+    if (props.disabled || !props.editor) return;
+    const { from, to } = props.editor.state.selection;
+    const snapshot = {
+      from,
+      to,
+      document: JSON.stringify(props.editor.getJSON()),
+      text: props.editor.state.doc.textBetween(from, to, '\n'),
+    };
+    setActivations((current) => ({ ...current, [value]: snapshot }));
+    setKind(value);
+    requestAnimationFrame(focusAssistant);
+  }
+
+  return (
+    <>
+      <div className="ai-editor-actions" aria-label="AI 创作" hidden={hidden}>
+        {(['ARTICLE', 'REWRITE', 'COVER', 'ILLUSTRATION'] as const).map((value) => (
+          <Button
+            key={value}
+            aria-label={labels[value]}
+            aria-controls="article-ai-panel"
+            aria-expanded={open && kind === value}
+            onClick={() => start(value)}
+            disabled={props.disabled || !props.editor}
+          >
+            {labels[value]}
+          </Button>
+        ))}
+        {open && (
+          <Button type="text" size="small" onClick={focusAssistant}>
+            跳转助手
+          </Button>
+        )}
+      </div>
+      <div className={`article-assistant-layout${open ? ' has-assistant' : ''}`}>
+        <div className="article-editor-column">{children}</div>
+        <div
+          id="article-ai-panel"
+          ref={panel}
+          className="article-ai-panel surface"
+          role="group"
+          aria-label="AI 创作助手"
+          tabIndex={-1}
+          hidden={!open}
+        >
+          {(Object.keys(labels) as CreationKind[]).map((value) =>
+            activations[value] ? (
+              <GenerationMode
+                key={value}
+                {...props}
+                kind={value}
+                activation={activations[value]!}
+                visible={open && kind === value}
+                onReturnToBody={focusBody}
+                onDirtyChange={reportDirty}
+                onClose={() => {
+                  setKind(null);
+                  focusBody();
+                }}
+              />
+            ) : null,
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function GenerationMode({
+  kind,
+  activation,
+  visible,
+  articleId,
+  draft,
+  editor,
+  disabled,
+  onDirtyChange,
+  onClose,
+  onReturnToBody,
+  onAdoptArticle,
+  onAdoptCover,
+  onNotice,
+  onConfigureModels,
+}: GenerationProps & {
+  kind: CreationKind;
+  activation: SelectionSnapshot;
+  visible: boolean;
+  onDirtyChange: (kind: CreationKind, dirty: boolean) => void;
+  onClose: () => void;
+  onReturnToBody: () => void;
+}) {
+  const storageKey = `tattoo:ai:${articleId ?? 'new'}:${kind}`;
+  const latestStorageKey = useRef(storageKey);
+  latestStorageKey.current = storageKey;
+  const [restored] = useState(() => ({
+    pending: readPendingTask(`${storageKey}:pending`, kind),
+    task: readTask(storageKey),
+  }));
+  const [prompt, setPrompt] = useState(
+    restored.pending?.input.prompt ?? (kind === 'ARTICLE' ? draft.title : ''),
+  );
+  const [references, setReferences] = useState(
+    kind === 'ARTICLE' ? (restored.pending?.input.sourceText ?? '') : '',
+  );
+  const [sourceIds, setSourceIds] = useState<string[]>(restored.pending?.input.sourceIds ?? []);
+  const [scope, setScope] = useState<RewriteScope>(
+    restored.pending?.scope ?? (activation.text.trim() ? 'selection' : 'document'),
+  );
+  const [selectedText, setSelectedText] = useState(
+    restored.pending?.scope === 'selection'
+      ? (restored.pending.input.sourceText ?? '')
+      : activation.text,
+  );
+  const [inputDirty, setInputDirty] = useState(false);
+  const [jobScope, setJobScope] = useState<RewriteScope>(restored.task?.scope ?? 'document');
   const [models, setModels] = useState<AiModels | null>(null);
   const [modelsError, setModelsError] = useState('');
   const [modelsLoading, setModelsLoading] = useState(false);
   const [reloadModels, setReloadModels] = useState(0);
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(restored.task?.id ?? null);
   const [pending, setPending] = useState(false);
-  const [unresolved, setUnresolved] = useState(false);
+  const [checkingTask, setCheckingTask] = useState(false);
+  const [unresolved, setUnresolved] = useState(Boolean(restored.pending));
   const [error, setError] = useState('');
   const [adopted, setAdopted] = useState(false);
   const submitting = useRef(false);
-  const request = useRef<{ input: AiGenerationInput; context: AdoptionContext } | null>(null);
-  const heldRequests = useRef(
-    new Map<CreationKind, { input: AiGenerationInput; context: AdoptionContext }>(),
+  const request = useRef<{ input: AiGenerationInput; context: AdoptionContext } | null>(
+    restored.pending
+      ? {
+          input: restored.pending.input,
+          context: {
+            fingerprint: '',
+            document: '',
+            coverId: null,
+            scope: restored.pending.scope,
+            from: 0,
+            to: 0,
+            selectionTrusted: false,
+          },
+        }
+      : null,
   );
   const contexts = useRef(new Map<string, AdoptionContext>());
-  const selectionAtOpen = useRef({ from: 0, to: 0, document: '' });
+  const selectionAtOpen = useRef(activation);
+  const mounted = useRef(true);
   const previousArticle = useRef(articleId);
-  const {
-    job,
-    error: jobError,
-    loading: jobLoading,
-    refresh,
-  } = useGenerationJob(jobId, Boolean(kind));
-  const open = Boolean(kind);
+  const { job, error: jobError, loading: jobLoading, refresh } = useGenerationJob(jobId);
   const active = pending || unresolved || Boolean(job && generationPending(job));
   const image = kind === 'COVER' || kind === 'ILLUSTRATION';
   const configured = models && Boolean(image ? models.image : models.text);
-  const storageKey = (value: CreationKind) => `tattoo:ai:${articleId ?? 'new'}:${value}`;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     const previous = previousArticle.current;
     previousArticle.current = articleId;
@@ -156,11 +308,19 @@ export function ArticleGeneration({
     }
   }, [articleId]);
   useEffect(() => {
-    onActivityChange(open);
-    return () => onActivityChange(false);
-  }, [open, onActivityChange]);
+    onDirtyChange(kind, inputDirty || pending || unresolved);
+    return () => onDirtyChange(kind, false);
+  }, [kind, inputDirty, pending, unresolved, onDirtyChange]);
   useEffect(() => {
-    if (!open) return;
+    if (active || !activation.text.trim()) return;
+    selectionAtOpen.current = activation;
+    setSelectedText(activation.text);
+    setScope('selection');
+    // This snapshot is for the next request. Existing candidates retain their own context.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activation]);
+  useEffect(() => {
+    if (!visible) return;
     const controller = new AbortController();
     setModelsLoading(true);
     setModelsError('');
@@ -175,51 +335,14 @@ export function ArticleGeneration({
         if (!controller.signal.aborted) setModelsLoading(false);
       });
     return () => controller.abort();
-  }, [open, reloadModels]);
-
-  function start(value: CreationKind) {
-    if (disabled || !editor) return;
-    const { from, to } = editor.state.selection;
-    const selected = editor.state.doc.textBetween(from, to, '\n');
-    selectionAtOpen.current = { from, to, document: JSON.stringify(editor.getJSON()) };
-    const storedPending = readPendingTask(`${storageKey(value)}:pending`, value);
-    const held =
-      heldRequests.current.get(value) ??
-      (storedPending
-        ? {
-            input: storedPending.input,
-            context: {
-              fingerprint: '',
-              document: '',
-              scope: storedPending.scope,
-              from: 0,
-              to: 0,
-              selectionTrusted: false,
-            },
-          }
-        : null);
-    if (held) heldRequests.current.set(value, held);
-    setSelectedText(held?.context.scope === 'selection' ? (held.input.sourceText ?? '') : selected);
-    setScope(held?.context.scope ?? (selected.trim() ? 'selection' : 'document'));
-    setPrompt(held?.input.prompt ?? (value === 'ARTICLE' ? draft.title : ''));
-    setReferences(value === 'ARTICLE' ? (held?.input.sourceText ?? '') : '');
-    setSourceIds(value === 'ARTICLE' ? (held?.input.sourceIds ?? []) : []);
-    setError('');
-    setAdopted(false);
-    setModels(null);
-    const saved = readTask(storageKey(value));
-    setJobId(saved?.id ?? null);
-    setJobScope(saved?.scope ?? 'document');
-    request.current = held ?? null;
-    setUnresolved(Boolean(held));
-    setKind(value);
-  }
+  }, [visible, reloadModels]);
 
   async function generate() {
     if (
-      !kind ||
       !editor ||
+      disabled ||
       pending ||
+      checkingTask ||
       submitting.current ||
       (job && generationPending(job)) ||
       (!unresolved && jobId && !job)
@@ -233,7 +356,23 @@ export function ArticleGeneration({
         setError('请填写生成要求。');
         return;
       }
-      const selection = selectionAtOpen.current;
+      const selection =
+        kind === 'ILLUSTRATION'
+          ? {
+              from: editor.state.selection.from,
+              to: editor.state.selection.to,
+              document: JSON.stringify(editor.getJSON()),
+            }
+          : selectionAtOpen.current;
+      if (
+        kind === 'REWRITE' &&
+        scope === 'selection' &&
+        (selection.document !== JSON.stringify(editor.getJSON()) ||
+          selectionAtOpen.current.text !== selectedText)
+      ) {
+        setError('选中的原文已变化，请在正文重新选择并更新选中文字，再开始生成。');
+        return;
+      }
       const sourceText =
         kind === 'ARTICLE'
           ? references
@@ -260,7 +399,8 @@ export function ArticleGeneration({
           ...(articleId ? { articleId } : {}),
         },
         context: {
-          fingerprint: fingerprint(draft),
+          fingerprint: articleContentFingerprint(draft, editor.getJSON() as DocumentNode),
+          coverId: draft.coverId,
           document:
             kind === 'REWRITE' && scope === 'selection'
               ? selection.document
@@ -272,17 +412,18 @@ export function ArticleGeneration({
         },
       };
       request.current = current;
-      heldRequests.current.set(kind, current);
     }
     try {
       sessionStorage.setItem(
-        `${storageKey(kind)}:pending`,
-        JSON.stringify({ input: current.input, scope: current.context.scope }),
+        `${storageKey}:pending`,
+        JSON.stringify({
+          input: current.input,
+          scope: current.context.scope,
+        }),
       );
     } catch {
       if (!unresolved) {
         request.current = null;
-        heldRequests.current.delete(kind);
       }
       setError('浏览器无法保存待确认请求，请允许此页面使用会话存储后重试。本次未调用模型。');
       return;
@@ -295,29 +436,35 @@ export function ArticleGeneration({
         method: 'POST',
         ...jsonRequest(current.input),
       });
+      if (!mounted.current) return;
       contexts.current.set(result.id, current.context);
       setJobScope(current.context.scope);
       setJobId(result.id);
       setAdopted(false);
       try {
         sessionStorage.setItem(
-          storageKey(kind),
+          latestStorageKey.current,
           JSON.stringify({ id: result.id, scope: current.context.scope }),
         );
-        sessionStorage.removeItem(`${storageKey(kind)}:pending`);
+        sessionStorage.removeItem(`${latestStorageKey.current}:pending`);
       } catch {
-        /* Recent tasks remain available on the models page. */
+        /* Recent tasks remain available in task records. */
       }
       request.current = null;
-      heldRequests.current.delete(kind);
       setUnresolved(false);
+      setInputDirty(false);
     } catch (failure) {
+      if (!mounted.current) return;
       setError(errorMessage(failure));
-      if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
+      if (
+        failure instanceof ApiError &&
+        failure.status >= 400 &&
+        failure.status < 500 &&
+        failure.status !== 401
+      ) {
         request.current = null;
-        heldRequests.current.delete(kind);
         try {
-          sessionStorage.removeItem(`${storageKey(kind)}:pending`);
+          sessionStorage.removeItem(`${latestStorageKey.current}:pending`);
         } catch {
           /* Retrying the stored nonce remains safe. */
         }
@@ -325,25 +472,77 @@ export function ArticleGeneration({
       }
     } finally {
       submitting.current = false;
-      setPending(false);
+      if (mounted.current) setPending(false);
+    }
+  }
+
+  async function clearMissingTask() {
+    if (disabled || !jobId || job || pending || unresolved || request.current || checkingTask)
+      return;
+    setCheckingTask(true);
+    setError('');
+    try {
+      await api<AiGenerationJob>(`/ai/jobs/${jobId}`);
+      if (!mounted.current) return;
+      refresh();
+      onNotice('任务仍可读取，已重新刷新。');
+    } catch (failure) {
+      if (!mounted.current) return;
+      if (!(failure instanceof ApiError) || failure.status !== 404) {
+        setError(`无法确认任务已失效，已保留当前关联。${errorMessage(failure)}`);
+        return;
+      }
+      try {
+        sessionStorage.removeItem(latestStorageKey.current);
+      } catch {
+        setError('浏览器无法清除失效任务关联，请允许此页面使用会话存储后重试。');
+        return;
+      }
+      contexts.current.delete(jobId);
+      setJobId(null);
+      setAdopted(false);
+      onNotice('失效任务关联已清除，生成要求仍保留。点击“开始生成”才会调用模型。');
+    } finally {
+      if (mounted.current) setCheckingTask(false);
     }
   }
 
   function adopt() {
-    if (!editor || !job?.result || adopted || pending || unresolved || job.state !== 'SUCCEEDED')
+    if (
+      !editor ||
+      disabled ||
+      !job?.result ||
+      adopted ||
+      pending ||
+      unresolved ||
+      job.state !== 'SUCCEEDED'
+    )
       return;
     setError('');
     const result = job.result;
     const context = contexts.current.get(job.id);
     if (result.type === 'article') {
+      if (!context?.fingerprint || !context.document) {
+        setError(
+          '无法确认这份候选生成时的文章快照。请复制候选内容手动采用，或根据当前文章重新生成。',
+        );
+        return;
+      }
       const hasContent = Boolean(
         draft.title.trim() ||
         draft.digest.trim() ||
         hasDocumentContent(editor.getJSON() as DocumentNode),
       );
-      const changed = context && context.fingerprint !== fingerprint(draft);
+      const changed =
+        context.fingerprint !== articleContentFingerprint(draft, editor.getJSON() as DocumentNode);
+      if (changed) {
+        setError(
+          '生成期间文章内容已变化。为保留你的编辑，请复制候选内容手动采用，或根据当前文章重新生成。',
+        );
+        return;
+      }
       if (
-        (hasContent || changed) &&
+        hasContent &&
         !window.confirm(
           '采用这篇 AI 文章将替换当前标题、摘要和正文。当前内容可以先复制保留；采用后仍需点击保存文章。确定采用吗？',
         )
@@ -364,6 +563,12 @@ export function ArticleGeneration({
           .map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] }));
         editor.chain().focus().insertContentAt({ from: context.from, to: context.to }, nodes).run();
       } else {
+        if (!context || context.document !== JSON.stringify(editor.getJSON())) {
+          setError(
+            '生成期间正文已变化，或页面重新打开后无法确认原文。请复制候选文字手动采用，或根据当前正文重新生成。',
+          );
+          return;
+        }
         if (
           !window.confirm(
             '采用改写将替换当前正文，包括正文图片和排版；标题、摘要与封面保持不变。采用后仍需保存文章。确定采用吗？',
@@ -380,6 +585,14 @@ export function ArticleGeneration({
         });
       }
     } else if (job.kind === 'COVER') {
+      if (!context?.fingerprint || !context.document) {
+        setError('无法确认这份候选生成时的封面快照。请保留当前封面，或重新生成后再采用。');
+        return;
+      }
+      if (context.coverId !== draft.coverId) {
+        setError('生成期间文章封面已变化。请保留当前封面，或重新生成后再采用。');
+        return;
+      }
       if (
         draft.coverId &&
         !window.confirm('将这张候选图片设为文章封面？保存后成为新修订，历史修订中的图片会保留。')
@@ -387,45 +600,45 @@ export function ArticleGeneration({
         return;
       onAdoptCover(result.asset.id);
     } else {
+      if (!context?.selectionTrusted || context.document !== JSON.stringify(editor.getJSON())) {
+        setError(
+          '原插图位置已变化，或页面重新打开后无法确认原位置。请根据当前正文重新生成，或下载候选图片后手动插入。',
+        );
+        return;
+      }
       editor
         .chain()
         .focus()
-        .insertContent({ type: 'image', attrs: { assetId: result.asset.id, alt: 'AI 生成插图' } })
+        .insertContentAt(context.to, {
+          type: 'image',
+          attrs: { assetId: result.asset.id, alt: 'AI 生成插图' },
+        })
         .run();
     }
     setAdopted(true);
-    setKind(null);
+    onClose();
     onNotice('AI 候选已采用到当前编辑内容，请检查后保存文章。');
   }
 
   return (
-    <>
-      <div className="ai-editor-actions" aria-label="AI 创作">
-        {(['ARTICLE', 'REWRITE', 'COVER', 'ILLUSTRATION'] as const).map((value) => (
-          <Button
-            key={value}
-            aria-label={labels[value]}
-            onClick={() => start(value)}
-            disabled={disabled || !editor}
-          >
-            {labels[value]}
+    <aside className="article-ai-mode" aria-label={labels[kind]} hidden={!visible}>
+      <div className="article-ai-heading">
+        <div>
+          <span className="secondary">创作助手</span>
+          <h2>{labels[kind]}</h2>
+        </div>
+        <div className="article-ai-panel-actions">
+          <Button type="text" size="small" onClick={onReturnToBody}>
+            返回正文
           </Button>
-        ))}
+          <Button type="text" size="small" aria-label="收起 AI 助手" onClick={onClose}>
+            <X size={18} aria-hidden="true" />
+          </Button>
+        </div>
       </div>
-      <Modal
-        open={open}
-        title={kind ? labels[kind] : 'AI 创作'}
-        width={780}
-        footer={null}
-        onCancel={() => {
-          if (!pending) setKind(null);
-        }}
-        closable={!pending}
-        keyboard={!pending}
-        maskClosable={false}
-      >
+      <div className="article-ai-content">
         <p className="secondary">
-          生成会调用你配置的模型，可能产生服务费用。候选结果由你明确采用，生成本身不会保存或投递文章。
+          生成会调用你配置的模型，可能产生费用。你可以同时编辑正文；候选需明确采用后再保存文章。
         </p>
         {modelsError && (
           <Alert
@@ -456,8 +669,11 @@ export function ArticleGeneration({
             <span className="field-label">改写范围</span>
             <Radio.Group
               value={scope}
-              onChange={(event) => setScope(event.target.value as RewriteScope)}
-              disabled={active}
+              onChange={(event) => {
+                setScope(event.target.value as RewriteScope);
+                setInputDirty(true);
+              }}
+              disabled={active || disabled}
               aria-label="改写范围"
             >
               <Radio value="document">整篇正文</Radio>
@@ -466,44 +682,83 @@ export function ArticleGeneration({
               </Radio>
             </Radio.Group>
             {scope === 'selection' && (
-              <Input.TextArea
-                aria-label="选中的原文"
-                value={selectedText}
-                readOnly
-                autoSize={{ minRows: 2, maxRows: 6 }}
-              />
+              <>
+                <Input.TextArea
+                  aria-label="选中的原文"
+                  value={selectedText}
+                  readOnly
+                  autoSize={{ minRows: 2, maxRows: 6 }}
+                />
+                <Button
+                  size="small"
+                  disabled={active || disabled}
+                  onClick={() => {
+                    if (!editor) return;
+                    const { from, to } = editor.state.selection;
+                    const text = editor.state.doc.textBetween(from, to, '\n');
+                    if (!text.trim()) {
+                      setError('请先在正文选中需要改写的文字，再更新选中文字。');
+                      return;
+                    }
+                    selectionAtOpen.current = {
+                      from,
+                      to,
+                      text,
+                      document: JSON.stringify(editor.getJSON()),
+                    };
+                    setSelectedText(text);
+                    setInputDirty(true);
+                    setError('');
+                  }}
+                >
+                  更新选中文字
+                </Button>
+              </>
             )}
           </div>
         )}
         <div className="ai-input-field">
-          <label htmlFor="ai-generation-prompt">
+          <label htmlFor={`ai-generation-prompt-${kind}`}>
             {kind === 'ARTICLE' ? '主题与写作要求' : kind === 'REWRITE' ? '改写要求' : '图片要求'}
           </label>
           <Input.TextArea
-            id="ai-generation-prompt"
+            id={`ai-generation-prompt-${kind}`}
             value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => {
+              setPrompt(event.target.value);
+              setInputDirty(true);
+            }}
             rows={3}
             maxLength={6000}
-            disabled={active}
+            disabled={active || disabled}
             placeholder={
               image ? '描述画面、风格、构图和需要避免的元素' : '描述主题、读者、语气和篇幅等要求'
             }
           />
         </div>
         {kind === 'ARTICLE' && (
-          <SourcePicker value={sourceIds} onChange={setSourceIds} disabled={active} />
+          <SourcePicker
+            value={sourceIds}
+            onChange={(ids) => {
+              setSourceIds(ids);
+              setInputDirty(true);
+            }}
+            disabled={active || disabled}
+          />
         )}
         {kind === 'ARTICLE' && (
           <div className="ai-input-field">
-            <label htmlFor="ai-generation-references">参考资料（可选）</label>
+            <label htmlFor={`ai-generation-references-${kind}`}>参考资料（可选）</label>
             <Input.TextArea
-              id="ai-generation-references"
+              id={`ai-generation-references-${kind}`}
               value={references}
-              onChange={(event) => setReferences(event.target.value)}
+              onChange={(event) => {
+                setReferences(event.target.value);
+                setInputDirty(true);
+              }}
               rows={3}
               maxLength={80000}
-              disabled={active}
+              disabled={active || disabled}
               placeholder="粘贴本次创作希望参考的内容"
             />
           </div>
@@ -511,7 +766,7 @@ export function ArticleGeneration({
         {error && <Alert type="error" showIcon message={error} />}
         {unresolved && !pending && (
           <p className="form-note">
-            请求结果尚未取回。再次点击只获取同一请求的任务，不会自动发起新一轮生成；也可在模型配置页查看最近任务。
+            请求结果尚未取回。再次点击只获取同一请求的任务，不会发起新一轮生成；也可在任务记录查看。
           </p>
         )}
         {jobError && (
@@ -525,6 +780,21 @@ export function ArticleGeneration({
               </Button>
             }
           />
+        )}
+        {jobError && jobId && !job && !pending && !unresolved && (
+          <div className="ai-input-field">
+            <p className="form-note">
+              若任务已过期或删除，可检查并清除本地关联。只有确认任务不存在才会清除，不会调用模型。
+            </p>
+            <Button
+              size="small"
+              onClick={() => void clearMissingTask()}
+              loading={checkingTask}
+              disabled={disabled || checkingTask}
+            >
+              检查并清除失效任务
+            </Button>
+          </div>
         )}
         {job && <GenerationProgress job={job} />}
         {job?.result && (
@@ -546,15 +816,15 @@ export function ArticleGeneration({
               )}
           </div>
         )}
-        <div className="modal-actions ai-generation-footer">
-          <Button onClick={() => setKind(null)} disabled={pending}>
-            关闭
-          </Button>
+        <div className="ai-generation-footer">
+          <Button onClick={onClose}>关闭</Button>
           <Button
             aria-label={unresolved ? '获取本次生成任务' : job ? '重新生成' : '开始生成'}
             onClick={() => void generate()}
             loading={pending}
             disabled={
+              disabled ||
+              checkingTask ||
               Boolean(job && generationPending(job)) ||
               modelsLoading ||
               (!configured && !unresolved) ||
@@ -569,13 +839,13 @@ export function ArticleGeneration({
               type="primary"
               aria-label="采用生成结果"
               onClick={adopt}
-              disabled={adopted || active || job.state !== 'SUCCEEDED'}
+              disabled={disabled || adopted || active || job.state !== 'SUCCEEDED'}
             >
               采用生成结果
             </Button>
           )}
         </div>
-      </Modal>
-    </>
+      </div>
+    </aside>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Modal } from './ui';
+import { Alert, Button, Checkbox, Modal, Sheet } from './ui';
 import type { Account, Asset } from '@tattoo/contracts';
 import { api, errorMessage, jsonRequest, requestId } from '../api';
 import type { DeliveryRecord } from '../ui';
@@ -69,8 +69,9 @@ export function TestDraft({
       setPending(false);
     }
   }
+  const Container = deliveryId ? Sheet : Modal;
   return (
-    <Modal
+    <Container
       open
       title={deliveryId ? '测试投递详情' : '创建测试草稿'}
       footer={null}
@@ -155,6 +156,6 @@ export function TestDraft({
           </div>
         </>
       )}
-    </Modal>
+    </Container>
   );
 }

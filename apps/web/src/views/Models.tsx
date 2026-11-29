@@ -1,39 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Empty,
-  Input,
-  InputNumber,
-  Pagination,
-  Select,
-  Spin,
-  Tag,
-} from '../components/ui';
+import { Alert, Button, Checkbox, Input, InputNumber, Select, Spin, Tag } from '../components/ui';
 import type {
   AiCapability,
   AiGenerationJob,
-  AiGenerationSummary,
   AiModelConfig,
   AiModelInput,
   AiModels,
 } from '@tattoo/contracts';
 import { api, ApiError, errorMessage, jsonRequest, requestId } from '../api';
-import { date, type Page } from '../ui';
-import {
-  GenerationDetail,
-  GenerationProgress,
-  GenerationResult,
-  GenerationState,
-  generationLabels,
-  generationPending,
-  protocolLabels,
-  useGenerationJob,
-} from '../components/ai/Generation';
+import { generationPending, useGenerationJob } from '../components/ai/Generation';
 
 const validationStorageKey = (capability: AiCapability) =>
   `tattoo:ai:validation:${capability}:pending`;
+const validationStates = {
+  QUEUED: { label: '等待验证', color: 'default' },
+  RUNNING: { label: '验证中', color: 'processing' },
+  SUCCEEDED: { label: '验证通过', color: 'success' },
+  FAILED: { label: '验证失败', color: 'error' },
+  UNCERTAIN: { label: '结果待确认', color: 'warning' },
+} as const;
 
 type ModelFormValues = Omit<AiModelInput, 'anthropicMaxTokens'> & {
   anthropicMaxTokens: number | null;
@@ -57,12 +42,14 @@ function ModelEditor({
   onSaved,
   onDirty,
   onValidated,
+  onInspect,
 }: {
   capability: AiCapability;
   config: AiModelConfig | null;
   onSaved: (value: AiModelConfig) => void;
   onDirty: (changed: boolean) => void;
   onValidated: () => void;
+  onInspect?: (id: string) => void;
 }) {
   const [values, setValues] = useState<ModelFormValues>({
     protocol:
@@ -229,6 +216,7 @@ function ModelEditor({
     }
   }
   const validation = config?.lastValidation;
+  const validationState = (job ?? validation)?.state;
   return (
     <section className="surface model-settings" aria-label={title}>
       <div className="model-heading">
@@ -449,60 +437,57 @@ function ModelEditor({
           上次验证请求尚未确认。获取任务会复用同一请求，不会另起一轮生成。
         </p>
       )}
-      {!job && validation && (
-        <div className="model-validation">
-          <GenerationState state={validation.state} />
-          {validation.checkedAt && <span className="secondary">{date(validation.checkedAt)}</span>}
-          {validation.error && <p className="inline-error">{validation.error}</p>}
-          <Button type="link" onClick={() => setJobId(validation.jobId)}>
-            查看上次验证
-          </Button>
-        </div>
+      {(job || validation || jobLoading || jobError) && (
+        <section className="task-feedback" aria-label={`${title}验证状态`}>
+          <div className="task-feedback-summary" role="status">
+            <span className="secondary">最近验证</span>
+            {jobError ? (
+              <span>验证状态暂时无法读取</span>
+            ) : jobLoading && !job ? (
+              <Spin size="small" />
+            ) : validationState ? (
+              <Tag color={validationStates[validationState].color}>
+                {validationStates[validationState].label}
+              </Tag>
+            ) : null}
+          </div>
+          <div className="task-feedback-actions">
+            {jobError && (
+              <Button type="link" onClick={refresh}>
+                重新读取状态
+              </Button>
+            )}
+            {onInspect && (jobId || validation?.jobId) && (
+              <Button type="link" onClick={() => onInspect((jobId ?? validation?.jobId)!)}>
+                查看验证详情
+              </Button>
+            )}
+          </div>
+        </section>
       )}
-      {jobError && (
-        <Alert
-          type="error"
-          showIcon
-          message={jobError}
-          action={
-            <Button size="small" onClick={refresh}>
-              重新读取任务
-            </Button>
-          }
-        />
-      )}
-      {job && (
-        <div className="model-validation" aria-label={`${title}验证结果`}>
-          {config && job.configVersion !== config.version && (
-            <Alert
-              type="warning"
-              showIcon
-              message="这份结果使用的是旧配置，请分别验证当前模型配置。"
-            />
-          )}
-          <GenerationProgress job={job} />
-          {job.result && <GenerationResult result={job.result} />}
-        </div>
-      )}
-      {!job && jobLoading && <Spin size="small" />}
     </section>
   );
 }
 
-export function Models({ onDirtyChange }: { onDirtyChange: (changed: boolean) => void }) {
+export function Models({
+  onDirtyChange,
+  onOpenRecords,
+}: {
+  onDirtyChange: (changed: boolean) => void;
+  onOpenRecords?: (tab: 'ai', jobId?: string) => void;
+}) {
   const [models, setModels] = useState<AiModels | null>(null);
-  const [tasks, setTasks] = useState<AiGenerationSummary[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
+  const [hasChanges, setHasChanges] = useState(false);
   const dirty = useRef({ text: false, image: false });
   const reload = useCallback(() => setVersion((current) => current + 1), []);
   const markDirty = (capability: AiCapability, changed: boolean) => {
     dirty.current[capability] = changed;
-    onDirtyChange(dirty.current.text || dirty.current.image);
+    const next = dirty.current.text || dirty.current.image;
+    setHasChanges(next);
+    onDirtyChange(next);
   };
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -520,17 +505,10 @@ export function Models({ onDirtyChange }: { onDirtyChange: (changed: boolean) =>
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    void Promise.all([
-      api<AiModels>('/ai/models', { signal: controller.signal }),
-      api<Page<AiGenerationSummary>>(`/ai/jobs?page=${page}&pageSize=10`, {
-        signal: controller.signal,
-      }),
-    ])
-      .then(([configured, recent]) => {
+    void api<AiModels>('/ai/models', { signal: controller.signal })
+      .then((configured) => {
         if (controller.signal.aborted) return;
         setModels(configured);
-        setTasks(recent.items);
-        setTotal(recent.total);
       })
       .catch((failure) => {
         if (!controller.signal.aborted) setError(errorMessage(failure));
@@ -539,7 +517,7 @@ export function Models({ onDirtyChange }: { onDirtyChange: (changed: boolean) =>
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [page, version]);
+  }, [version]);
   return (
     <>
       <div className="page-heading">
@@ -547,16 +525,28 @@ export function Models({ onDirtyChange }: { onDirtyChange: (changed: boolean) =>
           <h1>模型配置</h1>
           <p className="secondary">配置文本与图片服务，保存后分别验证生成能力。</p>
         </div>
-        <Button onClick={reload} aria-label="刷新模型配置" loading={loading}>
-          刷新
-        </Button>
+        <div className="heading-actions">
+          {onOpenRecords && <Button onClick={() => onOpenRecords('ai')}>查看生成与验证记录</Button>}
+          <Button
+            onClick={reload}
+            aria-label="刷新模型配置"
+            loading={loading}
+            disabled={hasChanges}
+          >
+            刷新
+          </Button>
+        </div>
       </div>
       {error && (
         <Alert
           type="error"
           showIcon
           message={error}
-          action={<Button onClick={reload}>重新加载</Button>}
+          action={
+            <Button onClick={reload} disabled={hasChanges}>
+              重新加载
+            </Button>
+          }
         />
       )}
       {!models && loading && (
@@ -577,60 +567,12 @@ export function Models({ onDirtyChange }: { onDirtyChange: (changed: boolean) =>
               }
               onDirty={(changed) => markDirty(capability, changed)}
               onValidated={reload}
+              onInspect={onOpenRecords ? (id) => onOpenRecords('ai', id) : undefined}
             />
           ))}
         </div>
       )}
-      <section className="surface ai-task-list" aria-label="最近生成任务">
-        <div className="model-heading">
-          <div>
-            <h2>最近生成任务</h2>
-            <p className="secondary">关闭生成窗口后，可在这里找回状态与候选结果。</p>
-          </div>
-        </div>
-        {!tasks.length && loading ? (
-          <p className="secondary">正在读取生成任务…</p>
-        ) : !tasks.length && error ? null : !tasks.length ? (
-          <Empty description="还没有生成任务" />
-        ) : (
-          tasks.map((task) => (
-            <button
-              key={task.id}
-              className="ai-task-row"
-              type="button"
-              onClick={() => setSelected(task.id)}
-            >
-              <span>
-                <strong>{generationLabels[task.kind]}</strong>
-                <span className="secondary">
-                  {task.model} · {protocolLabels[task.protocol]} · {date(task.createdAt)}
-                </span>
-              </span>
-              <GenerationState state={task.state} />
-              <span className="content-open">查看结果 →</span>
-            </button>
-          ))
-        )}
-      </section>
-      {total > 10 && (
-        <Pagination
-          className="pagination"
-          current={page}
-          total={total}
-          pageSize={10}
-          showSizeChanger={false}
-          onChange={setPage}
-        />
-      )}
-      {selected && (
-        <GenerationDetail
-          id={selected}
-          onClose={() => {
-            setSelected(null);
-            reload();
-          }}
-        />
-      )}
+      <p className="page-footnote">验证详情与历史结果统一保存在“任务记录”中。</p>
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Modal, Pagination, Select, Spin } from '../ui';
+import { Alert, Button, Checkbox, Modal, Pagination, Select, Sheet, Spin } from '../ui';
 import type { Account, Article, DeliveryCheck } from '@tattoo/contracts';
 import { api, ApiError, errorMessage, jsonRequest } from '../../api';
 import { date, type DeliveryRecord, type Page } from '../../ui';
@@ -191,13 +191,14 @@ export function ArticleDelivery({
     : sameRevision && deliveryId
       ? '查看本次投递'
       : '存入微信草稿';
+  const Container = deliveryId ? Sheet : Modal;
 
   return (
     <>
       <Button aria-label={entryLabel} onClick={openDialog} disabled={!article || busy}>
         {entryLabel}
       </Button>
-      <Modal
+      <Container
         open={open}
         title={deliveryId ? '文章投递详情' : '存入微信草稿'}
         width={680}
@@ -422,7 +423,7 @@ export function ArticleDelivery({
             )}
           </>
         )}
-      </Modal>
+      </Container>
     </>
   );
 }

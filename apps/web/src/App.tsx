@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Modal, Spin } from './components/ui';
+import { Alert, Button, Modal, Sheet, Spin } from './components/ui';
 import {
   Files,
   Broadcast,
@@ -24,10 +24,11 @@ import { Security } from './views/Security';
 import { isDemo } from './demo/mode';
 
 type Section = 'content' | 'accounts' | 'records' | 'models' | 'sources' | 'security';
+type RecordsTab = 'deliveries' | 'ai' | 'sources';
 const sections = [
   { id: 'content', label: '内容', icon: Files },
   { id: 'sources', label: '资料', icon: Books },
-  { id: 'records', label: '投递记录', icon: ClockCounterClockwise },
+  { id: 'records', label: '任务记录', icon: ClockCounterClockwise },
   { id: 'accounts', label: '公众号账号', icon: Broadcast },
   { id: 'models', label: '模型配置', icon: SlidersHorizontal },
   { id: 'security', label: '账户安全', icon: ShieldCheck },
@@ -39,12 +40,16 @@ export function App() {
   const [expired, setExpired] = useState(false);
   const [section, setSection] = useState<Section>('content');
   const [contentDirty, setContentDirty] = useState(false);
+  const [accountsDirty, setAccountsDirty] = useState(false);
   const [modelsDirty, setModelsDirty] = useState(false);
   const [sourcesDirty, setSourcesDirty] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [recordsTab, setRecordsTab] = useState<RecordsTab>('deliveries');
+  const [recordJobId, setRecordJobId] = useState<string | undefined>();
+  const [sourceToCollect, setSourceToCollect] = useState<string | undefined>();
   const loadSession = useCallback(async () => {
     setBootError('');
     try {
@@ -79,15 +84,17 @@ export function App() {
       return;
     }
     if (
-      (contentDirty || modelsDirty || sourcesDirty || securityDirty) &&
+      (contentDirty || accountsDirty || modelsDirty || sourcesDirty || securityDirty) &&
       !window.confirm(
         securityDirty
           ? '账户安全有未完成的操作、未保存输入或恢复码。确定退出并放弃这些内容吗？'
-          : sourcesDirty
-            ? '搜索配置有未保存修改。确定退出并放弃修改吗？'
-            : modelsDirty
-              ? '模型配置有未保存修改。确定退出并放弃修改吗？'
-              : '文章有未保存修改或正在处理的操作。确定退出并放弃本地编辑吗？',
+          : accountsDirty
+            ? '公众号配置有未保存修改或正在保存。确定退出并放弃本地输入吗？'
+            : sourcesDirty
+              ? '搜索配置有未保存修改。确定退出并放弃修改吗？'
+              : modelsDirty
+                ? '模型配置有未保存修改。确定退出并放弃修改吗？'
+                : '文章有未保存修改或正在处理的操作。确定退出并放弃本地编辑吗？',
       )
     )
       return;
@@ -109,27 +116,41 @@ export function App() {
   function navigate(next: Section) {
     if (next === section) {
       setMenuOpen(false);
-      return;
+      return true;
     }
     if (
-      (contentDirty || modelsDirty || sourcesDirty || securityDirty) &&
+      (contentDirty || accountsDirty || modelsDirty || sourcesDirty || securityDirty) &&
       !window.confirm(
         securityDirty
           ? '账户安全有未完成的操作、未保存输入或恢复码。确定离开并放弃这些内容吗？'
-          : sourcesDirty
-            ? '搜索配置有未保存修改。确定离开并放弃修改吗？'
-            : modelsDirty
-              ? '模型配置有未保存修改。确定离开并放弃修改吗？'
-              : '文章有未保存修改或正在处理的操作。确定离开并放弃本地编辑吗？',
+          : accountsDirty
+            ? '公众号配置有未保存修改或正在保存。确定离开并放弃本地输入吗？'
+            : sourcesDirty
+              ? '搜索配置有未保存修改。确定离开并放弃修改吗？'
+              : modelsDirty
+                ? '模型配置有未保存修改。确定离开并放弃修改吗？'
+                : '文章有未保存修改或正在处理的操作。确定离开并放弃本地编辑吗？',
       )
     )
-      return;
+      return false;
     setContentDirty(false);
+    setAccountsDirty(false);
     setModelsDirty(false);
     setSourcesDirty(false);
     setSecurityDirty(false);
     setSection(next);
     setMenuOpen(false);
+    if (next === 'sources') setSourceToCollect(undefined);
+    return true;
+  }
+  function openRecords(tab: RecordsTab = 'deliveries', jobId?: string) {
+    if (navigate('records')) {
+      setRecordsTab(tab);
+      setRecordJobId(jobId);
+    }
+  }
+  function collectSource(url: string) {
+    if (navigate('sources')) setSourceToCollect(url);
   }
   function navigation() {
     return (
@@ -140,7 +161,7 @@ export function App() {
             type="button"
             aria-current={section === id ? 'page' : undefined}
             className={section === id ? 'active' : ''}
-            onClick={() => navigate(id)}
+            onClick={() => (id === 'records' ? openRecords() : navigate(id))}
           >
             <Icon size={18} aria-hidden />
             <span>{label}</span>
@@ -256,22 +277,32 @@ export function App() {
               <Content
                 onDirtyChange={setContentDirty}
                 remoteWritesEnabled={Boolean(user.remoteWritesEnabled)}
-                onInspectRecords={() => navigate('records')}
+                onInspectRecords={() => openRecords()}
                 onConfigureModels={() => navigate('models')}
               />
             ) : section === 'accounts' ? (
               <Accounts
+                onDirtyChange={setAccountsDirty}
                 remoteWritesEnabled={Boolean(user.remoteWritesEnabled)}
-                onInspectRecords={() => navigate('records')}
+                onInspectRecords={() => openRecords()}
               />
             ) : section === 'models' ? (
-              <Models onDirtyChange={setModelsDirty} />
+              <Models onDirtyChange={setModelsDirty} onOpenRecords={openRecords} />
             ) : section === 'sources' ? (
-              <Sources onDirtyChange={setSourcesDirty} />
+              <Sources
+                onDirtyChange={setSourcesDirty}
+                onOpenRecords={openRecords}
+                initialUrl={sourceToCollect}
+              />
             ) : section === 'security' ? (
               <Security email={user.email} onDirtyChange={setSecurityDirty} />
             ) : (
-              <Records remoteWritesEnabled={Boolean(user.remoteWritesEnabled)} />
+              <Records
+                remoteWritesEnabled={Boolean(user.remoteWritesEnabled)}
+                initialTab={recordsTab}
+                initialJobId={recordJobId}
+                onCollectSource={collectSource}
+              />
             )}
           </main>
         </div>
@@ -279,9 +310,10 @@ export function App() {
       {expired && (
         <div className="session-expired-scrim" data-ui="session-expired-scrim" aria-hidden="true" />
       )}
-      <Modal
+      <Sheet
         open={menuOpen && !expired}
         title="工作台导航"
+        side="left"
         width={320}
         footer={null}
         onCancel={() => setMenuOpen(false)}
@@ -307,7 +339,7 @@ export function App() {
           {isDemo ? '重置演示' : '退出登录'}
         </Button>
         <Button onClick={() => setMenuOpen(false)}>关闭导航</Button>
-      </Modal>
+      </Sheet>
       <Modal
         open={expired}
         title="会话已过期，请重新登录"

@@ -29,6 +29,7 @@ import { Textarea } from './textarea';
 import { Badge } from './badge';
 import { Checkbox as BaseCheckbox } from './checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './dialog';
+import { SheetRoot, SheetContent, SheetTitle, SheetDescription } from './sheet';
 import {
   Select as BaseSelect,
   SelectTrigger,
@@ -640,5 +641,104 @@ export function Modal({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function Sheet({
+  open,
+  title,
+  children,
+  onCancel,
+  onOk,
+  footer,
+  width = 640,
+  side = 'right',
+  closable = true,
+  maskClosable = true,
+  keyboard = true,
+  confirmLoading,
+  okText = '确定',
+  cancelText = '取消',
+  okButtonProps,
+  cancelButtonProps,
+  className,
+  zIndex,
+  returnFocusRef,
+  destroyOnClose: _destroy,
+}: ComponentProps<typeof Modal> & { side?: 'left' | 'right' }) {
+  const opener = useRef<HTMLElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
+  return (
+    <SheetRoot
+      open={Boolean(open)}
+      onOpenChange={(next) => {
+        if (!next && closable) onCancel?.();
+      }}
+    >
+      <SheetContent
+        ref={content}
+        side={side}
+        showCloseButton={closable}
+        overlayZIndex={zIndex}
+        className={className}
+        style={
+          {
+            '--sheet-width': typeof width === 'number' ? `${width}px` : width,
+            ...(zIndex === undefined ? {} : { zIndex }),
+          } as CSSProperties
+        }
+        onEscapeKeyDown={(event) => {
+          if (!keyboard || !closable) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (!maskClosable || !closable) event.preventDefault();
+        }}
+        onOpenAutoFocus={(event) => {
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body
+          )
+            opener.current = document.activeElement;
+          if (content.current?.querySelector('iframe')) {
+            const close = content.current.querySelector<HTMLButtonElement>(
+              '[data-slot="sheet-close"]',
+            );
+            if (close) {
+              event.preventDefault();
+              close.focus();
+            }
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = returnFocusRef?.current ?? opener.current;
+          if (target?.isConnected) {
+            event.preventDefault();
+            target.focus();
+          }
+        }}
+      >
+        <header className="sheet-header">
+          <SheetTitle className="sheet-title">{title}</SheetTitle>
+          <SheetDescription className="sr-only">
+            查看或编辑当前内容。关闭面板后返回工作台。
+          </SheetDescription>
+        </header>
+        <div className="sheet-body">{children}</div>
+        {footer !== null && (
+          <div className="modal-actions sheet-footer">
+            {footer ?? (
+              <>
+                <Button onClick={onCancel} {...cancelButtonProps}>
+                  {cancelText}
+                </Button>
+                <Button type="primary" onClick={onOk} loading={confirmLoading} {...okButtonProps}>
+                  {okText}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </SheetContent>
+    </SheetRoot>
   );
 }

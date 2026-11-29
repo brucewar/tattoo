@@ -147,7 +147,7 @@ test('模型协议和密钥表单保留未保存修改，保存后不回填密�
   await clear.uncheck();
   await key.fill('workspace-fake-replacement-key');
   page.once('dialog', (dialog) => dialog.dismiss());
-  await page.getByRole('button', { name: '投递记录', exact: true }).click();
+  await page.getByRole('button', { name: '任务记录', exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型配置', exact: true })).toBeVisible();
   await expect(key).toHaveValue('workspace-fake-replacement-key');
   await expect(text.getByLabel('最大输出 tokens', { exact: true })).toHaveValue('6144');
@@ -211,6 +211,14 @@ test('公众号配置保留账号名称、AppID 和密钥约束，编辑时不�
   await page.getByRole('button', { name: '公众号账号', exact: true }).click();
   await page.getByRole('button', { name: '新增公众号', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: '新增公众号', exact: true });
+  await expect(dialog).toHaveAttribute('data-slot', 'sheet-content');
+  await expect(dialog).toHaveAttribute('data-side', 'right');
+  await expect
+    .poll(async () => {
+      const bounds = await dialog.boundingBox();
+      return bounds ? Math.abs(bounds.x + bounds.width - page.viewportSize()!.width) : Infinity;
+    })
+    .toBeLessThanOrEqual(1);
   const name = dialog.getByLabel('账号名称', { exact: true });
   const appId = dialog.getByLabel('AppID', { exact: true });
   const secret = dialog.getByLabel('AppSecret', { exact: true });
@@ -272,10 +280,11 @@ test('管理页读取失败不误报为空，重新加载后恢复正确内容',
       section: '模型配置',
       path: '/ai/models',
       retry: '重新加载',
-      emptyText: '还没有生成任务',
+      readyRole: 'region',
+      readyName: '文本模型',
     },
     {
-      section: '投递记录',
+      section: '任务记录',
       path: '/deliveries',
       retry: '重新加载',
       emptyText: '还没有投递记录',
@@ -284,16 +293,20 @@ test('管理页读取失败不误报为空，重新加载后恢复正确内容',
       section: '资料',
       path: '/sources',
       retry: '重新加载资料',
-      emptyText: '还没有匹配的资料',
+      emptyText: '还没有保存资料',
     },
   ]) {
     await page.getByRole('button', { name: entry.section, exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('临时无法读取，请重试');
-    await expect(page.getByText(entry.emptyText, { exact: true })).toHaveCount(0);
+    const ready =
+      'readyRole' in entry
+        ? page.getByRole('region', { name: entry.readyName, exact: true })
+        : page.getByText(entry.emptyText, { exact: true });
+    await expect(ready).toHaveCount(0);
     fixture.restoreRead(entry.path);
     await page.getByRole('button', { name: entry.retry, exact: true }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(page.getByText(entry.emptyText, { exact: true })).toBeVisible();
+    await expect(ready).toBeVisible();
   }
   expect(fixture.writes).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
@@ -302,18 +315,23 @@ test('管理页读取失败不误报为空，重新加载后恢复正确内容',
 test('资料表单校验 URL，RSS 新增不会自动拉取，清除搜索密钥后不回填', async ({ page }) => {
   const fixture = await workspace(page);
   await page.getByRole('button', { name: '资料', exact: true }).click();
-  const collect = page.getByRole('region', { name: '链接采集', exact: true });
+  await page.getByRole('button', { name: '获取资料', exact: true }).click();
+  const collect = page.getByRole('region', { name: '获取资料', exact: true });
   const url = collect.getByLabel('原文链接', { exact: true });
   await url.fill('not-a-url');
   await collect.getByRole('button', { name: '采集链接', exact: true }).click();
   expect(await url.evaluate((element: HTMLInputElement) => element.validity.typeMismatch)).toBe(
     true,
   );
-  const rss = page.getByRole('region', { name: 'RSS 订阅', exact: true });
+  await page.getByRole('button', { name: 'RSS 订阅', exact: true }).click();
+  const rssPanel = page.getByRole('dialog', { name: 'RSS 订阅', exact: true });
+  const rss = rssPanel.getByRole('region', { name: 'RSS 订阅', exact: true });
   await rss.getByLabel('RSS 地址', { exact: true }).fill('https://feed.example.com/rss.xml');
   await rss.getByLabel('订阅名称（可选）', { exact: true }).fill('写作资料');
   await rss.getByRole('button', { name: '添加订阅', exact: true }).click();
   await expect(rss.getByText('写作资料', { exact: true })).toBeVisible();
+  await rssPanel.getByRole('button', { name: '关闭面板', exact: true }).click();
+  await page.getByRole('button', { name: '搜索设置', exact: true }).click();
   const search = page.getByRole('region', { name: 'Tavily 搜索配置', exact: true });
   const key = search.getByLabel('Tavily API Key', { exact: true });
   await key.fill('workspace-fake-search-key');
@@ -333,3 +351,73 @@ test('资料表单校验 URL，RSS 新增不会自动拉取，清除搜索密钥
   });
   expect(fixture.unexpected).toEqual([]);
 });
+
+for (const width of [1440, 390]) {
+  test(`${width}px 公众号抽屉保护未保存输入并限制焦点，明确放弃后恢复触发焦点`, async ({
+    page,
+  }) => {
+    const fixture = await workspace(page);
+    if (width === 390) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.getByRole('button', { name: '打开导航', exact: true }).click();
+    }
+    await page.getByRole('button', { name: '公众号账号', exact: true }).click();
+    const trigger = page.getByRole('button', { name: '新增公众号', exact: true }).first();
+    await trigger.click();
+    const sheet = page.getByRole('dialog', { name: '新增公众号', exact: true });
+    await expect(sheet).toHaveAttribute('data-side', 'right');
+    await expect
+      .poll(async () => {
+        const bounds = await sheet.boundingBox();
+        return bounds ? Math.abs(bounds.x + bounds.width - width) : Infinity;
+      })
+      .toBeLessThanOrEqual(1);
+    if (width === 390) expect((await sheet.boundingBox())!.width).toBe(390);
+    await sheet.getByLabel('账号名称', { exact: true }).fill('尚未保存的公众号');
+    await sheet.getByLabel('AppID', { exact: true }).fill('wx12345678');
+    await sheet.getByLabel('AppSecret', { exact: true }).fill('workspace-unsaved-app-secret');
+    for (let step = 0; step < 10; step++) {
+      await page.keyboard.press('Tab');
+      expect(await sheet.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    }
+    let confirms = 0;
+    const keepEditing = async (action: () => Promise<unknown>) => {
+      page.once('dialog', async (dialog) => {
+        confirms += 1;
+        expect(dialog.message()).toContain('未保存修改');
+        await dialog.dismiss();
+      });
+      await action();
+      await expect(sheet).toBeVisible();
+      await expect(sheet.getByLabel('账号名称', { exact: true })).toHaveValue('尚未保存的公众号');
+      await expect(sheet.getByLabel('AppSecret', { exact: true })).toHaveValue(
+        'workspace-unsaved-app-secret',
+      );
+    };
+    await keepEditing(() => page.keyboard.press('Escape'));
+    await keepEditing(() => sheet.getByRole('button', { name: '关闭面板', exact: true }).click());
+    if (width === 1440) await keepEditing(() => page.mouse.click(12, 180));
+    expect(confirms).toBe(width === 1440 ? 3 : 2);
+    expect(
+      await page.evaluate(() => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      }),
+    ).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+      true,
+    );
+    expect(fixture.writes).toEqual([]);
+    page.once('dialog', (dialog) => dialog.accept());
+    await sheet.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(sheet.getByLabel('账号名称', { exact: true })).toHaveValue('');
+    await expect(sheet.getByLabel('AppSecret', { exact: true })).toHaveValue('');
+    await sheet.getByRole('button', { name: '关闭面板', exact: true }).click();
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.unexpected).toEqual([]);
+  });
+}

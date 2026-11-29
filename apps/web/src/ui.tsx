@@ -1,5 +1,6 @@
 import { Tag } from './components/ui';
 import type { CapabilityCheck, DeliveryState } from '@tattoo/contracts';
+import brandMark from './assets/tattoo-mark.svg';
 
 export type User = { id: string; email: string; remoteWritesEnabled?: boolean };
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
@@ -65,7 +66,17 @@ export function Capability({ title, value }: { title: string; value?: Capability
 export function Brand() {
   return (
     <span className="wordmark">
-      Tattoo<span className="brand-dot">.</span>
+      <img
+        className="brand-symbol"
+        src={brandMark}
+        alt=""
+        aria-hidden="true"
+        width="32"
+        height="32"
+      />
+      <span>
+        Tattoo<span className="brand-dot">.</span>
+      </span>
     </span>
   );
 }

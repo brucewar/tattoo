@@ -65,7 +65,9 @@ code {
   overflow-wrap: anywhere;
 }
 .wordmark {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28em;
   color: var(--ink);
   font-size: 2rem;
   font-weight: 800;
@@ -74,6 +76,15 @@ code {
 }
 .brand-dot {
   color: var(--green);
+}
+.brand-symbol {
+  display: block;
+  width: 1.18em;
+  height: 1.18em;
+  flex: 0 0 auto;
+}
+[data-theme='dark'] .brand-symbol {
+  filter: brightness(0) invert(0.95);
 }
 
 .heading-actions {

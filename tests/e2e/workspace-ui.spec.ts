@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Article, ArticleInput, ArticlePreview } from '@tattoo/contracts';
 
 test.skip(process.env.TATTOO_E2E_TEST_MODE !== '1', '需要隔离的前端验证环境');
@@ -103,7 +103,9 @@ async function workspaceFixture(
       } satisfies ArticlePreview;
     } else if (
       method === 'GET' &&
-      ['/api/v1/accounts', '/api/v1/deliveries', '/api/v1/ai/jobs'].includes(path)
+      ['/api/v1/accounts', '/api/v1/deliveries', '/api/v1/ai/jobs', '/api/v1/ai/topics'].includes(
+        path,
+      )
     ) {
       data = emptyPage;
     } else if (path === '/api/v1/ai/models' && method === 'GET') {
@@ -144,6 +146,23 @@ async function expectNoPageOverflow(page: Page) {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
   ).toBe(true);
+}
+
+async function expectSheetEdge(page: Page, sheet: Locator, side: 'left' | 'right') {
+  await expect(sheet).toHaveAttribute('data-slot', 'sheet-content');
+  await expect(sheet).toHaveAttribute('data-side', side);
+  await expect
+    .poll(async () => {
+      const bounds = await sheet.boundingBox();
+      if (!bounds) return Number.POSITIVE_INFINITY;
+      return Math.abs(
+        side === 'left' ? bounds.x : bounds.x + bounds.width - page.viewportSize()!.width,
+      );
+    })
+    .toBeLessThanOrEqual(1);
+  const bounds = await sheet.boundingBox();
+  expect(bounds!.y).toBe(0);
+  expect(bounds!.height).toBe(page.viewportSize()!.height);
 }
 
 test('默认跟随系统，系统变化即时生效，手动选择后保持用户偏好', async ({ page }) => {
@@ -254,13 +273,13 @@ test('切换主题和专注写作保留正文与未保存字段，离开仍先�
   await page.getByRole('button', { name: '退出专注写作', exact: true }).click();
   await expect(author).toHaveValue('独立创作者');
   page.once('dialog', (dialog) => dialog.dismiss());
-  await page.getByRole('button', { name: '投递记录', exact: true }).click();
+  await page.getByRole('button', { name: '任务记录', exact: true }).click();
   await expect(page.getByLabel('标题', { exact: true })).toHaveValue('把灵感留在自己的工作台');
   expect(fixture.writes).toHaveLength(0);
   expect(fixture.unexpected).toEqual([]);
 });
 
-test('快捷保存与按钮一致，弹窗限制保存且键盘焦点不泄露到背景', async ({ page }) => {
+test('快捷保存与按钮一致，右侧详情抽屉限制保存且键盘焦点不泄露到背景', async ({ page }) => {
   const fixture = await workspaceFixture(page);
   await createDraft(page, '写作是一件可以慢慢完成的事');
   await page.getByLabel('标题', { exact: true }).press('ControlOrMeta+s');
@@ -271,6 +290,7 @@ test('快捷保存与按钮一致，弹窗限制保存且键盘焦点不泄露�
   await trigger.click();
   const history = page.getByRole('dialog', { name: '修订历史', exact: true });
   await expect(history).toBeVisible();
+  await expectSheetEdge(page, history, 'right');
   await expect
     .poll(() => history.evaluate((dialog) => dialog.contains(document.activeElement)))
     .toBe(true);
@@ -320,16 +340,17 @@ test('会话失效以不透明遮罩覆盖已有Portal，重登后预览仍保�
   await page.getByRole('button', { name: '微信预览', exact: true }).click();
   const preview = page.getByRole('dialog', { name: '微信预览 · 修订 v1', exact: true });
   await expect(preview).toBeVisible();
+  await expectSheetEdge(page, preview, 'right');
   const previewBounds = await preview.boundingBox();
   expect(previewBounds).not.toBeNull();
-  const point = { x: previewBounds!.x + 24, y: previewBounds!.y + 80 };
+  const point = { x: previewBounds!.x + previewBounds!.width - 24, y: previewBounds!.y + 80 };
   expect(
     await page.evaluate(
       ({ x, y }) =>
         document
           .elementFromPoint(x, y)
-          ?.closest('[data-slot="dialog-content"]')
-          ?.classList.contains('article-preview-modal'),
+          ?.closest('[data-slot="sheet-content"]')
+          ?.classList.contains('article-revision-sheet'),
       point,
     ),
   ).toBe(true);
@@ -339,7 +360,7 @@ test('会话失效以不透明遮罩覆盖已有Portal，重登后预览仍保�
   await expect(reauth).toBeVisible();
   const reauthBounds = await reauth.boundingBox();
   expect(reauthBounds).not.toBeNull();
-  expect(point.x).toBeLessThan(reauthBounds!.x);
+  expect(point.x).toBeGreaterThan(reauthBounds!.x + reauthBounds!.width);
   const scrim = page.locator('[data-ui="session-expired-scrim"]');
   await expect(scrim).toHaveCSS('opacity', '1');
   const alpha = await scrim.evaluate((element) => {
@@ -357,7 +378,11 @@ test('会话失效以不透明遮罩覆盖已有Portal，重登后预览仍保�
       page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('data-ui'), point),
     )
     .toBe('session-expired-scrim');
-  await expect(page.locator('.article-preview-modal')).toHaveCount(1);
+  await expect(page.locator('.article-revision-sheet')).toHaveCount(1);
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press('Tab');
+    expect(await reauth.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+  }
 
   await reauth.getByLabel('密码', { exact: true }).fill('local-ui-fixture-password');
   await reauth.getByRole('button', { name: '登录', exact: true }).click();
@@ -381,7 +406,8 @@ test('深色工作台的微信预览保留浅色阅读画布，外观切换不�
   await previewTrigger.click();
   const preview = page.getByRole('dialog', { name: '微信预览 · 修订 v1', exact: true });
   await expect(preview).toBeVisible();
-  await expect(preview.getByRole('button', { name: '关闭弹窗', exact: true })).toBeFocused();
+  await expect(preview.getByRole('button', { name: '关闭面板', exact: true })).toBeFocused();
+  await expectSheetEdge(page, preview, 'right');
   await expect(preview.getByRole('heading', { name: '一份可以带走的写作草稿' })).toBeVisible();
   await expect(preview.getByText('固定公众号排版的近似效果，最终以微信后台为准。')).toBeVisible();
   await expect(preview.locator('.preview-paper')).toHaveCSS(
@@ -403,10 +429,12 @@ test('深色工作台的微信预览保留浅色阅读画布，外观切换不�
   await history.getByRole('button', { name: '查看 v1', exact: true }).click();
   const historical = page.getByRole('dialog', { name: '历史修订 v1 · 只读', exact: true });
   await expect(historical).toBeVisible();
+  await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(1);
   await historical.locator('iframe[title="微信正文预览"]').focus();
   await page.keyboard.press('Escape');
   await expect(historical).not.toBeVisible();
   await expect(history).toBeVisible();
+  await expect(history.getByRole('button', { name: '查看 v1', exact: true })).toBeFocused();
   await expect
     .poll(() => history.evaluate((dialog) => dialog.contains(document.activeElement)))
     .toBe(true);
@@ -427,9 +455,22 @@ test('390px 下导航、主要操作和编辑可达，无整页横向溢出', as
   await expect(page.getByRole('heading', { name: '内容', exact: true })).toBeVisible();
   await expectNoPageOverflow(page);
   await page.getByRole('button', { name: '打开导航', exact: true }).click();
+  const navigation = page.getByRole('dialog', { name: '工作台导航', exact: true });
+  await expectSheetEdge(page, navigation, 'left');
+  await expectNoPageOverflow(page);
+  for (let step = 0; step < 12; step++) {
+    await page.keyboard.press('Tab');
+    expect(await navigation.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(
+      true,
+    );
+  }
+  await navigation.getByRole('button', { name: '关闭面板', exact: true }).click();
+  await expect(navigation).not.toBeVisible();
+  await expect(page.getByRole('button', { name: '打开导航', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: '打开导航', exact: true }).click();
   await expect(page.getByRole('button', { name: '退出登录', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '投递记录', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '投递记录', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '任务记录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '任务记录', exact: true })).toBeVisible();
   await expect(page.getByText('还没有投递记录', { exact: true })).toBeVisible();
   await expectNoPageOverflow(page);
   await page.getByRole('button', { name: '打开导航', exact: true }).click();
@@ -443,5 +484,34 @@ test('390px 下导航、主要操作和编辑可达，无整页横向溢出', as
   await page.getByRole('button', { name: '保存文章', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('已保存 · 修订 v1');
   expect(fixture.writes).toHaveLength(1);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test('主题抽屉收起后保留未提交输入，跨页离开先确认且不创建任务', async ({ page }) => {
+  const fixture = await workspaceFixture(page);
+  await page.goto('/');
+  const trigger = page.getByRole('button', { name: '主题创作', exact: true });
+  await trigger.click();
+  const sheet = page.getByRole('dialog', { name: '主题创作', exact: true });
+  await expectSheetEdge(page, sheet, 'right');
+  await sheet
+    .getByRole('textbox', { name: '创作主题', exact: true })
+    .fill('保留一个还没想好的选题');
+  await sheet.getByRole('button', { name: '关闭面板', exact: true }).click();
+  await expect(sheet).not.toBeVisible();
+  await expect(trigger).toBeFocused();
+  let confirms = 0;
+  page.once('dialog', async (dialog) => {
+    confirms += 1;
+    await dialog.dismiss();
+  });
+  await page.getByRole('button', { name: '模型配置', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '内容', exact: true })).toBeVisible();
+  expect(confirms).toBe(1);
+  await trigger.click();
+  await expect(sheet.getByRole('textbox', { name: '创作主题', exact: true })).toHaveValue(
+    '保留一个还没想好的选题',
+  );
+  expect(fixture.writes).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });

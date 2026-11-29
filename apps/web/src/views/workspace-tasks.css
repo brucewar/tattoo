@@ -1,0 +1,108 @@
+.task-record-tabs {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+.task-record-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 10px 2px 12px;
+  flex: 0 0 auto;
+  font-size: 0.8125rem;
+}
+.task-record-tab[data-state='active'] {
+  color: var(--ink);
+  border-bottom-color: var(--green);
+  font-weight: 600;
+}
+.task-record-content:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+.source-page-actions {
+  justify-content: flex-end;
+}
+.source-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px 20px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+}
+.task-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+}
+.task-feedback-summary,
+.task-feedback-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.task-feedback-summary {
+  font-size: 0.8125rem;
+}
+.source-acquisition h2 {
+  font-size: 1rem;
+}
+.source-acquisition .source-heading {
+  align-items: flex-start;
+}
+.source-acquisition .source-heading > div {
+  min-width: 0;
+}
+.source-acquisition .source-heading > button {
+  flex-shrink: 0;
+}
+.source-acquire-form {
+  max-width: 760px;
+}
+.source-acquire-form > textarea {
+  margin-bottom: 16px;
+}
+.source-settings-panel {
+  min-width: 0;
+}
+.source-settings-panel h2 {
+  font-size: 1rem;
+}
+.source-settings-panel .source-feed-form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.source-settings-panel .source-feed-form > button {
+  justify-self: start;
+}
+.source-settings-panel .source-feed-row {
+  flex-wrap: wrap;
+}
+.source-settings-panel .source-feed-row > div:first-child {
+  flex-basis: 100%;
+}
+@media (max-width: 760px) {
+  .source-page-actions > button {
+    flex: 1 0 calc(50% - 8px);
+  }
+  .source-mode-switch > button {
+    flex: 1 0 auto;
+  }
+  .task-record-tabs {
+    gap: 18px;
+    max-width: 100%;
+  }
+  .task-record-tab {
+    font-size: 0.75rem;
+  }
+}

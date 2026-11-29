@@ -138,8 +138,8 @@ test('新增公众号、只读验证、明确确认后上传封面并完成模�
   });
   await expect(dialog.getByText('远程草稿 ID', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
-  await page.getByRole('button', { name: '投递记录', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '投递记录', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '任务记录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '任务记录', exact: true })).toBeVisible();
   await expect(page.getByRole('button').filter({ hasText: name }).first()).toBeVisible();
 });
 

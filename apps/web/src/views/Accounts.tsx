@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Pagination, Spin } from '../components/ui';
+import { Alert, Button, Input, Sheet, Pagination, Spin } from '../components/ui';
 import type { Account } from '@tattoo/contracts';
 import { api, errorMessage, jsonRequest } from '../api';
 import { Capability, type Page } from '../ui';
@@ -9,10 +9,12 @@ function AccountEditor({
   account,
   onClose,
   onSaved,
+  onDirtyChange,
 }: {
   account: Account | null;
   onClose: () => void;
   onSaved: (account: Account) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -22,6 +24,25 @@ function AccountEditor({
     appSecret: '',
   });
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof typeof values, string>>>({});
+  const dirty =
+    values.name !== (account?.name ?? '') ||
+    values.appId !== (account?.appId ?? '') ||
+    Boolean(values.appSecret);
+  useEffect(() => {
+    onDirtyChange?.(dirty || pending);
+    return () => onDirtyChange?.(false);
+  }, [dirty, pending, onDirtyChange]);
+  useEffect(() => {
+    if (!dirty && !pending) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, pending]);
+  function close() {
+    if (pending) return;
+    if (dirty && !window.confirm('公众号配置有未保存修改。确定关闭并放弃修改吗？')) return;
+    onClose();
+  }
   const fieldIds = {
     name: 'account-name-field',
     appId: 'account-app-id',
@@ -69,11 +90,11 @@ function AccountEditor({
     }
   }
   return (
-    <Modal
+    <Sheet
       open
       title={account ? '编辑公众号配置' : '新增公众号'}
       footer={null}
-      onCancel={onClose}
+      onCancel={close}
       maskClosable={!pending}
       closable={!pending}
       destroyOnClose
@@ -155,7 +176,7 @@ function AccountEditor({
           </div>
         </fieldset>
         <div className="modal-actions">
-          <Button onClick={onClose} disabled={pending}>
+          <Button onClick={close} disabled={pending}>
             取消
           </Button>
           <Button type="primary" htmlType="submit" loading={pending}>
@@ -163,15 +184,17 @@ function AccountEditor({
           </Button>
         </div>
       </form>
-    </Modal>
+    </Sheet>
   );
 }
 export function Accounts({
   remoteWritesEnabled,
   onInspectRecords,
+  onDirtyChange,
 }: {
   remoteWritesEnabled: boolean;
   onInspectRecords: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -393,6 +416,7 @@ export function Accounts({
         <AccountEditor
           key={editor.account?.id ?? 'new'}
           account={editor.account}
+          onDirtyChange={onDirtyChange}
           onClose={() => setEditor(null)}
           onSaved={(account) => {
             setEditor(null);

@@ -206,7 +206,7 @@ test('同一浏览器完成账号配置、只读验证、图文编辑预览和�
   await expect(frame.locator('body')).toContainText(bodyText);
   await expect(frame.locator('img')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('p5-complete-preview.png'), fullPage: true });
-  await preview.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  await preview.getByRole('button', { name: '关闭面板', exact: true }).click();
   await expect(preview).not.toBeVisible();
   const localOnly = await audit();
   expect(localOnly.calls).toEqual(readOnly.calls);
@@ -239,7 +239,7 @@ test('同一浏览器完成账号配置、只读验证、图文编辑预览和�
   expect(payloads[0]!.articles[0]!.content).not.toContain('/api/v1/assets/');
   expect(payloads[0]!.articles[0]!.thumb_media_id).toBeTruthy();
   await detail.getByRole('button', { name: '查看全部投递记录', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '投递记录', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '任务记录', exact: true })).toBeVisible();
   await page.getByRole('button').filter({ hasText: article.title }).click();
   const record = page.getByRole('dialog', { name: '投递详情', exact: true });
   await expectSucceeded(record);
