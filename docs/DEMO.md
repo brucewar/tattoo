@@ -51,7 +51,15 @@ npx playwright install chromium
 npx playwright test --config playwright.demo.config.ts
 ```
 
-单元检查：`npx vitest run tests/unit/demo.test.ts`。浏览器检查包括子路径访问、保存刷新、修订历史、微信预览、各页面导航、手机导航入口，以及演示不请求 `/api/`。
+`npx vitest run tests/unit/demo.test.ts` 可检查演示数据适配器。浏览器检查覆盖子路径访问、保存刷新、修订历史、微信预览、桌面及手机导航和本地数据读取，也会下载小红书、知乎和掘金的素材包，解压比对文案与图片，并验证平台改写和缺图重试。
+
+要复核已部署的版本，可在 PowerShell 运行以下命令。测试使用独立的浏览器会话在演示站保存示例修订并下载文件。
+
+```powershell
+$env:TATTOO_DEMO_URL = 'https://brucewar.cn/tattoo/'
+npx playwright test --config playwright.demo.config.ts tests/demo/platform-export.spec.ts
+Remove-Item Env:TATTOO_DEMO_URL
+```
 
 2026-11-28 本地验证：全部 294 项单元测试、2 项演示浏览器检查、正式与演示前端构建通过；已检查桌面与手机截图，确认子路径的主题脚本和资源无 404，正式构建不含演示数据适配器。
 

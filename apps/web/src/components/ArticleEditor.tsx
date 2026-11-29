@@ -10,6 +10,7 @@ import { WritingKit, LocalImage, isSafeLink, pasteProblem } from './article/docu
 import { ArticleToolbar } from './article/Toolbar';
 import { ArticleMetadata } from './article/Metadata';
 import { ArticleRevisionActions } from './article/RevisionViews';
+import { PlatformExport } from './article/PlatformExport';
 import { ArticleLinkDialog } from './article/LinkDialog';
 import { ArticleDelivery } from './article/ArticleDelivery';
 import { ArticleGeneration } from './ai/ArticleGeneration';
@@ -43,6 +44,8 @@ export function ArticleEditor({
   const [linkOpen, setLinkOpen] = useState(false);
   const [revisionActive, setRevisionActive] = useState(false);
   const [deliveryActive, setDeliveryActive] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportOpener = useRef<HTMLButtonElement | null>(null);
   const [aiDirty, setAiDirty] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
@@ -52,7 +55,7 @@ export function ArticleEditor({
   const uploadHandler = useRef<(file: File, cover: boolean) => void>(() => undefined);
   const dirty = fingerprint(draft) !== baseline;
   const busy = saving || uploading;
-  const overlayActive = revisionActive || deliveryActive || linkOpen;
+  const overlayActive = revisionActive || deliveryActive || linkOpen || exportOpen;
   const editor = useEditor({
     extensions: [
       WritingKit.configure({
@@ -330,15 +333,25 @@ export function ArticleEditor({
           <ArticleRevisionActions
             article={article}
             dirty={dirty}
-            busy={busy || loading || deliveryActive || linkOpen}
+            busy={busy || loading || deliveryActive || linkOpen || exportOpen}
             onNotice={setNotice}
             onError={setError}
             onActivityChange={setRevisionActive}
           />
+          <Button
+            onClick={(event) => {
+              exportOpener.current = event.currentTarget;
+              setExportOpen(true);
+            }}
+            disabled={!article || busy || loading || revisionActive || deliveryActive || linkOpen}
+            title={article ? '选择平台并导出文案和配图' : '保存文章后即可导出'}
+          >
+            平台导出
+          </Button>
           <ArticleDelivery
             article={article}
             dirty={dirty}
-            busy={busy || loading || revisionActive || linkOpen}
+            busy={busy || loading || revisionActive || linkOpen || exportOpen}
             remoteWritesEnabled={remoteWritesEnabled}
             onNotice={setNotice}
             onInspectRecords={onInspectRecords}
@@ -402,9 +415,7 @@ export function ArticleEditor({
         articleId={article?.id ?? id}
         draft={draft}
         editor={editor}
-        disabled={
-          busy || loading || revisionActive || deliveryActive || linkOpen || Boolean(id && !article)
-        }
+        disabled={busy || loading || overlayActive || Boolean(id && !article)}
         onDirtyChange={setAiDirty}
         onAdoptArticle={(result) => {
           editor?.commands.setContent(result.document, { emitUpdate: false });
@@ -519,6 +530,14 @@ export function ArticleEditor({
         }}
       />
       <ArticleLinkDialog open={linkOpen} editor={editor} onClose={() => setLinkOpen(false)} />
+      {exportOpen && article && (
+        <PlatformExport
+          article={article}
+          dirty={dirty}
+          opener={exportOpener}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
     </div>
   );
 }

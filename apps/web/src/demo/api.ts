@@ -15,11 +15,9 @@ import {
 import { ApiError } from '../api';
 import { fields, fingerprint } from '../components/article/model';
 import { renderDemoDocument } from './preview';
+import { assetPrefix, coverId, coverUrl } from './assets';
 
 const stateKey = 'tattoo:demo:v1';
-export const assetPrefix = 'tattoo:demo:asset:';
-export const coverId = '00000000-0000-4000-8000-000000000001';
-const coverUrl = new URL('./cover.svg', import.meta.url).href;
 const createdAt = '2026-11-28T00:00:00.000Z';
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 type State = {
@@ -411,8 +409,8 @@ export function createDemoApi(storage: StorageAccess) {
               asset: {
                 id: coverId,
                 url: coverUrl,
-                mime: 'image/svg+xml',
-                size: 1200,
+                mime: 'image/png',
+                size: 15974,
                 name: '演示封面',
               },
             }

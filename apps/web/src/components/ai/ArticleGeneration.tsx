@@ -43,6 +43,19 @@ const labels: Record<CreationKind, string> = {
   ILLUSTRATION: '生成插图',
 };
 
+const rewritePresets = [
+  {
+    label: '小红书笔记',
+    prompt:
+      '改写成小红书笔记。用一两句点出读者关心的问题，再用短段落分享原文中具体的做法、体验或注意事项。保留事实和数据，只使用原文提供的经历。',
+  },
+  {
+    label: '知乎长文',
+    prompt:
+      '改写成知乎长文。开头直接回答原文要解决的问题，分段展开理由和已有例证，再说明结论的适用条件。保留事实、数据及来源。',
+  },
+];
+
 function readTask(key: string): StoredTask | null {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
@@ -721,6 +734,34 @@ function GenerationMode({
           <label htmlFor={`ai-generation-prompt-${kind}`}>
             {kind === 'ARTICLE' ? '主题与写作要求' : kind === 'REWRITE' ? '改写要求' : '图片要求'}
           </label>
+          {kind === 'REWRITE' && (
+            <div className="heading-actions" role="group" aria-label="平台改写要求">
+              {rewritePresets.map((preset) => (
+                <Button
+                  key={preset.label}
+                  size="small"
+                  disabled={active || disabled}
+                  aria-pressed={prompt.split('\n').includes(preset.prompt)}
+                  onClick={() => {
+                    const custom = prompt
+                      .split('\n')
+                      .filter((line) => !rewritePresets.some((item) => item.prompt === line))
+                      .join('\n');
+                    const next = custom ? `${custom}\n${preset.prompt}` : preset.prompt;
+                    if (next.length > 6000) {
+                      setError('加入平台要求后超过 6000 个字符，请先缩短改写要求。');
+                      return;
+                    }
+                    setError('');
+                    setPrompt(next);
+                    setInputDirty(true);
+                  }}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+          )}
           <Input.TextArea
             id={`ai-generation-prompt-${kind}`}
             value={prompt}
