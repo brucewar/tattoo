@@ -59,22 +59,27 @@ async function login(page: Page) {
 
 async function openSources(page: Page) {
   const openNavigation = page.getByRole('button', { name: '打开导航', exact: true });
-  if (await openNavigation.isVisible()) await openNavigation.click();
+  if (page.viewportSize()?.width === 390) {
+    await expect(openNavigation).toBeVisible();
+    await openNavigation.click();
+  }
   await page.getByRole('button', { name: '资料', exact: true }).click();
   await expect(page.getByRole('heading', { name: '资料', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: '已保存资料', exact: true })).toBeVisible();
 }
 
 async function acquire(page: Page, mode: 'url' | 'search' = 'url') {
+  const title = mode === 'url' ? '链接采集' : '网络搜索';
+  const current = page.getByRole('dialog', { name: title, exact: true });
+  if (await current.isVisible()) return current;
   await page.getByRole('button', { name: '获取资料', exact: true }).click();
-  await page
-    .getByRole('button', { name: mode === 'url' ? '链接采集' : '搜索资料', exact: true })
-    .click();
-  return page.getByLabel(mode === 'url' ? '链接采集' : '搜索资料', { exact: true });
+  await page.getByRole('menuitem', { name: title, exact: true }).click();
+  return current;
 }
 
 async function openRss(page: Page) {
-  await page.getByRole('button', { name: 'RSS 订阅', exact: true }).click();
+  await page.getByRole('button', { name: '获取资料', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'RSS 订阅', exact: true }).click();
   return page.getByRole('dialog', { name: 'RSS 订阅', exact: true });
 }
 
@@ -121,7 +126,7 @@ async function finishSourceJob(page: Page, id: string): Promise<SourceJob> {
   expect(job.state, job.error ?? '资料任务应成功').toBe('SUCCEEDED');
   await expect(
     page
-      .getByRole('region', { name: '资料获取状态', exact: true })
+      .getByRole('region', { name: '资料获取状态', exact: true, includeHidden: true })
       .getByText('已完成', { exact: true }),
   ).toBeVisible();
   return job;
@@ -164,6 +169,7 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
   await openSources(page);
 
   const rss = await openRss(page);
+  await rss.getByRole('button', { name: '添加 RSS 订阅', exact: true }).click();
   const name = '浏览器 RSS-' + randomUUID().slice(0, 6);
   await rss.getByLabel('RSS 地址', { exact: true }).fill(base() + '/sources/feed');
   await rss.getByLabel('订阅名称（可选）', { exact: true }).fill(name);
@@ -231,7 +237,8 @@ test('链接与 RSS 资料可读取、去重，取消订阅保留全文和来源
 test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再采用保存', async ({ page }) => {
   await login(page);
   await openSources(page);
-  await page.getByRole('button', { name: '搜索设置', exact: true }).click();
+  const search = await acquire(page, 'search');
+  await search.getByRole('button', { name: '搜索设置', exact: true }).click();
   const config = page.getByRole('region', { name: 'Tavily 搜索配置', exact: true });
   const before = await audit();
   const secret = 'p9-browser-tavily-key';
@@ -252,10 +259,10 @@ test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再
   expect((await audit()).calls.search).toBe(before.calls.search);
   await page
     .getByRole('dialog', { name: '搜索设置', exact: true })
-    .getByRole('button', { name: '关闭', exact: true })
+    .getByRole('button', { name: '关闭面板', exact: true })
     .click();
   const sourceCount = (await apiData<PageData<SourceSummary>>(page, '/sources')).total;
-  const search = await acquire(page, 'search');
+  await expect(search).toBeVisible();
   await search.getByLabel('搜索词', { exact: true }).fill('明确选择后用于写作的资料');
   const searched = await finishSourceJob(
     page,
@@ -265,22 +272,17 @@ test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再
   expect(searched.result!.items).toHaveLength(2);
   expect(searched.result!.sourceIds).toEqual([]);
   expect((await apiData<PageData<SourceSummary>>(page, '/sources')).total).toBe(sourceCount);
-  await page.getByRole('button', { name: '查看任务详情', exact: true }).click();
-  await page
-    .getByRole('dialog', { name: '资料任务详情', exact: true })
-    .getByRole('button', { name: '采集搜索结果：第二篇公开资料', exact: true })
-    .click();
   const collected = await finishSourceJob(
     page,
     (
       await startSourceJob(
         page,
-        page
-          .getByRole('dialog', { name: '获取资料', exact: true })
-          .getByRole('button', { name: '采集链接', exact: true }),
+        search.getByRole('button', { name: '采集搜索结果：第二篇公开资料', exact: true }),
       )
     ).id,
   );
+  await expect(search).toBeVisible();
+  await expect(search.getByRole('heading', { name: '第二篇公开资料', exact: true })).toBeVisible();
   const source = await apiData<Source>(page, '/sources/' + collected.result!.sourceIds[0]!);
   expect(source.contentKind).toBe('article');
   expect(source.text).toContain('这是第 1 版已采集的正文参考');
@@ -293,6 +295,7 @@ test('Tavily 搜索须明确采集，保存的全文和来源进入 AI 候选再
   });
   expect(configured.ok(), await configured.text()).toBe(true);
   const wechatBefore = await fetch(base() + '/__tattoo_audit').then((response) => response.json());
+  await search.getByRole('button', { name: '关闭面板', exact: true }).click();
   await page.getByRole('button', { name: '内容', exact: true }).click();
   await page.getByRole('button', { name: '新建文章', exact: true }).click();
   await page.getByRole('button', { name: 'AI 写文章', exact: true }).click();

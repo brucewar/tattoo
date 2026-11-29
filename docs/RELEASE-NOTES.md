@@ -2,6 +2,16 @@
 
 [文档首页](README.md) · [部署指南](DEPLOYMENT.md) · [运行维护](OPERATIONS.md)
 
+## 0.1.0-rc.4 · 2026-11-29
+
+镜像为 `ghcr.io/brucewar/tattoo:0.1.0-rc.4`，平台为 `linux/amd64`。源码提交、镜像摘要以及拉取验证结果可在[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.4)查看。
+
+- **资料页**。打开“获取资料”后，可分别进入链接采集、RSS 订阅和网络搜索。Tavily 设置位于网络搜索面板，搜索候选可以就地采集，选中一条后仍可查看其余候选。收起面板会保留输入，离开页面时会提醒处理未保存内容。[资料页验证记录](P17-VERIFICATION.md)
+- **工作台**。自 rc.3 以来，详情与账号编辑改用抽屉，编辑器 AI 侧栏允许同时编辑正文，工作台与登录页采用新的 Tattoo 标识。[工作台交互](P15-VERIFICATION.md) · [页面聚焦与品牌更新](P16-VERIFICATION.md)
+- **平台导出**。编辑器可从已保存的修订导出小红书图文和知乎、掘金 Markdown，也可以下载包含配图的 ZIP。[平台导出指南](GETTING-STARTED.md#7-平台导出)
+
+从 rc.3 升级时，先备份现有实例，再将 API 和 Worker 的应用镜像一起更新到 rc.4。已有实例沿用原配置、项目名和持久卷。[升级与固定镜像](DEPLOYMENT.md#升级与固定镜像)
+
 ## 0.1.0-rc.3 · 2026-11-29
 
 本修复候选版：`ghcr.io/brucewar/tattoo:0.1.0-rc.3`，平台仍为 `linux/amd64`。本地 374 项单元、36 项真实 API/账户安全、类型、生产构建与 Docker 备份恢复已通过，详细见[验证记录](ACCESS-VERIFICATION.md)。CI、GHCR 发布、实际提交与准确 digest 以[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.3)为准。RC 不更新 `latest`。

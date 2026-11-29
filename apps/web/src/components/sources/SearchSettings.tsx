@@ -6,12 +6,14 @@ import { api, errorMessage, jsonRequest } from '../../api';
 export function SearchSettings({
   config,
   blocked,
+  blockedReason,
   onDirty,
   onSaved,
   onPendingChange,
 }: {
   config: SourceSearchConfig | null;
   blocked: boolean;
+  blockedReason?: string;
   onDirty: (value: boolean) => void;
   onSaved: (value: SourceSearchConfig) => void;
   onPendingChange?: (value: boolean) => void;
@@ -134,7 +136,9 @@ export function SearchSettings({
         保存不执行搜索。实际搜索可能产生服务费用，使用基础搜索，每次最多返回 5 条候选。
       </p>
       {blocked && (
-        <p className="form-note">搜索请求正在处理或尚未确认，请先取回本次任务再修改配置。</p>
+        <p className="form-note">
+          {blockedReason ?? '搜索请求正在处理或尚未确认，请先取回本次任务再修改配置。'}
+        </p>
       )}
     </section>
   );

@@ -4,7 +4,7 @@
 
 日常启动、日志与升级在部署目录执行。备份和恢复使用匹配版本的管理工具，下面会分别标明命令执行位置。第一次安装请从[部署指南](DEPLOYMENT.md)开始。
 
-下文下载与镜像保存示例针对目标修复版 `0.1.0-rc.3`；本地验证与发布证据正在补齐，实际可用状态及镜像 digest 见[版本说明](RELEASE-NOTES.md)中的标签流水线。已部署的旧版本继续保留匹配工具、原配置和主密钥；不要为升级重新生成配置。
+下文以 `0.1.0-rc.4` 为例说明如何下载管理工具、保存镜像。为现有实例备份时，请选择与其运行版本匹配的工具、配置和镜像，另行保管原主密钥。各版本的镜像引用见[版本说明](RELEASE-NOTES.md)。
 
 ## 查看状态与日志
 
@@ -94,7 +94,7 @@ docker compose -p tattoo --env-file .env up -d --no-build --force-recreate --wai
 以当前候选版为例，在自己的工作目录取得固定版本源码：
 
 ```bash
-git clone --branch v0.1.0-rc.3 --depth 1 https://github.com/brucewar/tattoo.git tattoo-tools
+git clone --branch v0.1.0-rc.4 --depth 1 https://github.com/brucewar/tattoo.git tattoo-tools
 cd tattoo-tools
 node --version
 docker context show
@@ -102,7 +102,7 @@ docker compose version
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ```
 
-不使用 Git 时，可以下载[该版本源码 ZIP](https://github.com/brucewar/tattoo/archive/refs/tags/v0.1.0-rc.3.zip)，解压后进入包含 `scripts` 的目录。目标版本发布完成后再获取对应标签；旧备份始终使用备份时匹配的工具、Compose 和镜像，不用新工具假定兼容旧数据库。
+不使用 Git 时，可以下载[该版本源码 ZIP](https://github.com/brucewar/tattoo/archive/refs/tags/v0.1.0-rc.4.zip)，解压后进入包含 `scripts` 的目录。目标版本发布完成后再获取对应标签；旧备份始终使用备份时匹配的工具、Compose 和镜像，不用新工具假定兼容旧数据库。
 
 Docker context 决定操作哪个主机，`DOCKER_CONTEXT`、`DOCKER_HOST` 也可能改变目标。备份归档保存到管理电脑，数据库与素材卷位于 Docker 主机；工具通过标准输入输出传送归档，不要求共享文件路径。远程 context 的连接与认证由管理者配置。[Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/)
 
@@ -151,13 +151,13 @@ docker compose -p tattoo --env-file .env up -d --no-build --wait --wait-timeout 
 在部署目录查看 `docker compose images`。若按本指南使用当前候选版，可把镜像另存到管理电脑：
 
 ```bash
-docker image save --output ../tattoo-backups/tattoo-rc3-images.tar ghcr.io/brucewar/tattoo:0.1.0-rc.3 postgres:16-alpine
+docker image save --output ../tattoo-backups/tattoo-rc4-images.tar ghcr.io/brucewar/tattoo:0.1.0-rc.4 postgres:16-alpine
 ```
 
 使用 `TATTOO_IMAGE` 或源码镜像时，替换为实际使用的镜像引用；不要把上面的候选版名称当作所有备份的固定值。在目标 Docker context 中加载：
 
 ```bash
-docker image load --input ../tattoo-backups/tattoo-rc3-images.tar
+docker image load --input ../tattoo-backups/tattoo-rc4-images.tar
 ```
 
 `save/load` 不包含数据卷和 `.env`。使用命令的文件参数保存二进制归档，避免 Shell 文本重定向改动内容。[Docker image save](https://docs.docker.com/reference/cli/docker/image/save/)

@@ -1,8 +1,8 @@
 # Tattoo 产品目标与分阶段需求规格
 
-- 状态：Accepted / 已确认（2026-11-28）
-- 版本：0.12
-- 日期：2026-11-28（Asia/Shanghai）
+- 状态：Accepted / 已确认（2026-11-29）
+- 版本：0.13
+- 日期：2026-11-29（Asia/Shanghai）
 - 项目：Tattoo
 - 代码仓库：[brucewar/tattoo](https://github.com/brucewar/tattoo)
 - 关联文档：[技术设计](ARCHITECTURE.md)、[实施计划](PLAN.md)
@@ -312,3 +312,7 @@ AI 文章生成按当前微信公众号产出路径约束摘要：提示词要�
 详细范围、可观察场景与任务见 [OpenSpec 交互整理](../openspec/changes/refine-workspace-interactions/proposal.md)、[规格](../openspec/changes/refine-workspace-interactions/specs/workspace-interactions/spec.md)、[设计](../openspec/changes/refine-workspace-interactions/design.md) 和[实施清单](../openspec/changes/refine-workspace-interactions/tasks.md)，实际本地结果见 [P15 验证记录](P15-VERIFICATION.md)。本轮不扩展后端、自动调度或真实外部调用，保留浏览器演示模式。本地实现、镜像发布和 NAS 实机更新分别记录。
 
 2026-11-29，用户进一步确认两页只保留简短反馈，完整任务详情统一到任务记录，并接入既有 Logo 和 favicon。增量范围与验收见 [页面聚焦与品牌接入](../openspec/changes/focus-settings-and-brand/proposal.md)及其[实施清单](../openspec/changes/focus-settings-and-brand/tasks.md)。
+
+2026-11-29，P17：用户要求继续简化资料页，并将不同获取方式分开。主视图保留资料库，通过“获取资料”分别进入链接采集、RSS 订阅和网络搜索；RSS 添加表单按需展开，Tavily 配置仅从网络搜索进入独立设置。当前搜索候选在搜索工作区查看和明确采集，采集后保留其余候选；历史结果与执行明细继续集中在任务记录。这一决定修订上一增量中“资料页不展示搜索候选”的限制，模型页职责不变。
+
+资料库、订阅和搜索配置独立处理读取及错误；收起保留本页输入，真正离开时保护未提交的链接、订阅、搜索词和配置修改。未知提交继续使用原请求标识，不因切换入口、查看结果或恢复页面自动采集或重复收费。具体场景与边界见 [资料获取流程整理](../openspec/changes/simplify-source-workflows/proposal.md)、[流程规格](../openspec/changes/simplify-source-workflows/specs/source-workflows/spec.md)、[页面职责修订](../openspec/changes/simplify-source-workflows/specs/workspace-focus/spec.md)及[实施清单](../openspec/changes/simplify-source-workflows/tasks.md)；实际完成与未执行项见 [P17 验证记录](P17-VERIFICATION.md)。本项只调整现有前端流程，不增加后端能力、定时任务或真实外部调用；镜像发布和 NAS 更新另行记录。

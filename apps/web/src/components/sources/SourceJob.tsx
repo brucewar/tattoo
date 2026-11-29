@@ -27,12 +27,14 @@ export function SourceJobContent({
   onCollect,
   onViewSource,
   collectLabel = '采集这条资料',
+  collectedUrls,
 }: {
   job: SourceJob;
   disabled?: boolean;
   onCollect?: (url: string) => void;
   onViewSource: (id: string) => void;
   collectLabel?: string;
+  collectedUrls?: ReadonlySet<string>;
 }) {
   return (
     <>
@@ -73,11 +75,11 @@ export function SourceJobContent({
               <p className="source-snippet">{item.snippet}</p>
               {onCollect && (
                 <Button
-                  disabled={disabled}
+                  disabled={disabled || collectedUrls?.has(item.url)}
                   onClick={() => onCollect(item.url)}
                   aria-label={`采集搜索结果：${item.title || item.url}`}
                 >
-                  {collectLabel}
+                  {collectedUrls?.has(item.url) ? '已保存' : collectLabel}
                 </Button>
               )}
             </article>

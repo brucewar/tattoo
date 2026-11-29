@@ -316,21 +316,27 @@ test('资料表单校验 URL，RSS 新增不会自动拉取，清除搜索密钥
   const fixture = await workspace(page);
   await page.getByRole('button', { name: '资料', exact: true }).click();
   await page.getByRole('button', { name: '获取资料', exact: true }).click();
-  const collect = page.getByRole('region', { name: '获取资料', exact: true });
+  await page.getByRole('menuitem', { name: '链接采集', exact: true }).click();
+  const collect = page.getByRole('dialog', { name: '链接采集', exact: true });
   const url = collect.getByLabel('原文链接', { exact: true });
   await url.fill('not-a-url');
   await collect.getByRole('button', { name: '采集链接', exact: true }).click();
   expect(await url.evaluate((element: HTMLInputElement) => element.validity.typeMismatch)).toBe(
     true,
   );
-  await page.getByRole('button', { name: 'RSS 订阅', exact: true }).click();
+  await collect.getByRole('button', { name: '关闭面板', exact: true }).click();
+  await page.getByRole('button', { name: '获取资料', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'RSS 订阅', exact: true }).click();
   const rssPanel = page.getByRole('dialog', { name: 'RSS 订阅', exact: true });
   const rss = rssPanel.getByRole('region', { name: 'RSS 订阅', exact: true });
+  await rss.getByRole('button', { name: '添加 RSS 订阅', exact: true }).click();
   await rss.getByLabel('RSS 地址', { exact: true }).fill('https://feed.example.com/rss.xml');
   await rss.getByLabel('订阅名称（可选）', { exact: true }).fill('写作资料');
   await rss.getByRole('button', { name: '添加订阅', exact: true }).click();
   await expect(rss.getByText('写作资料', { exact: true })).toBeVisible();
   await rssPanel.getByRole('button', { name: '关闭面板', exact: true }).click();
+  await page.getByRole('button', { name: '获取资料', exact: true }).click();
+  await page.getByRole('menuitem', { name: '网络搜索', exact: true }).click();
   await page.getByRole('button', { name: '搜索设置', exact: true }).click();
   const search = page.getByRole('region', { name: 'Tavily 搜索配置', exact: true });
   const key = search.getByLabel('Tavily API Key', { exact: true });

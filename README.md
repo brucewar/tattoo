@@ -7,7 +7,7 @@
 为个人与 NAS 自托管准备的内容工作台。收集资料、AI 创作、编辑修订，再把确认后的文章存入微信公众号草稿。
 
 [![CI](https://github.com/brucewar/tattoo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/brucewar/tattoo/actions/workflows/ci.yml)
-[![版本](https://img.shields.io/badge/版本-0.1.0--rc.3-35634e)](docs/RELEASE-NOTES.md)
+[![版本](https://img.shields.io/badge/版本-0.1.0--rc.4-35634e)](docs/RELEASE-NOTES.md)
 [![Docker](https://img.shields.io/badge/GHCR-linux%2Famd64-2496ED?logo=docker&logoColor=white)](docs/DEPLOYMENT.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -48,13 +48,13 @@
 
 ## 快速部署
 
-本页面向 **`0.1.0-rc.3` 修复候选版**，修复局域网 IP 与域名需要反复切换配置的问题，保留工作台改版和账户安全。发布状态与准确镜像 digest 见[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.3)和[版本说明](docs/RELEASE-NOTES.md)。
+本页使用 **`0.1.0-rc.4` 候选版**。资料库通过“获取资料”分别打开链接采集、RSS 订阅和网络搜索。镜像摘要及其他更新见[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.4)和[版本说明](docs/RELEASE-NOTES.md)。
 
 | 部署项     | 说明                                                                  |
 | ---------- | --------------------------------------------------------------------- |
 | 容器环境   | Docker Engine + Docker Compose v2，支持 Linux 容器及 `--wait` 参数    |
 | 支持平台   | **`linux/amd64`（x86-64）**；当前没有 ARM 镜像                        |
-| 应用镜像   | `ghcr.io/brucewar/tattoo:0.1.0-rc.3`                                  |
+| 应用镜像   | `ghcr.io/brucewar/tattoo:0.1.0-rc.4`                                  |
 | 运行容器   | API、Worker、PostgreSQL 共 3 个；API 与 Worker 共用同一个 Tattoo 镜像 |
 | 访问与存储 | 默认端口 `8080`；数据库与图片分别使用持久卷                           |
 | 主机依赖   | 运行服务无需安装 Node.js、npm 或下载源码                              |
@@ -66,9 +66,9 @@
 ```bash
 mkdir tattoo
 cd tattoo
-curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.3/compose.yaml -o compose.yaml
-docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.3
-docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.3 node scripts/configure.mjs --output /config/.env
+curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.4/compose.yaml -o compose.yaml
+docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.4
+docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.4 node scripts/configure.mjs --output /config/.env
 ```
 
 生成器会创建随机管理员密码、数据库密码与加密主密钥，并拒绝覆盖已有 `.env`。
@@ -113,9 +113,9 @@ docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 
 ## 使用前了解
 
-- **当前是候选版**：已发布版本的验证范围与本次修复的发布进度见版本说明；真实模型、Tavily 和目标微信公众号仍需在自己的环境验证。
+- **当前是候选版**：各版本的验证范围与镜像发布记录见版本说明；真实模型、Tavily 和目标微信公众号仍需在自己的环境验证。
 - **微信支持官方草稿接口**：投递成功后到公众号后台检查，正式发表由你完成。返回结果不确定时先核对，避免重复投递。
-- **小红书、知乎和掘金导出（源码与在线演示）**。在编辑器打开「平台导出」，选择已保存的修订，即可复制文案或下载含图 ZIP。小红书提供笔记文案和编号图片，知乎和掘金提供保留代码块及图文位置的 Markdown。[使用说明](docs/GETTING-STARTED.md#7-平台导出)
+- **小红书、知乎和掘金导出**。在编辑器打开「平台导出」，选择已保存的修订，即可复制文案或下载含图 ZIP。小红书提供笔记文案和编号图片，知乎和掘金提供保留代码块及图文位置的 Markdown。[使用说明](docs/GETTING-STARTED.md#7-平台导出)
 - **个人实例优先**：一个管理员，使用 PostgreSQL 持久任务表与单 Worker。NAS 不限品牌，当前仅发布 `linux/amd64` 镜像。
 
 更多范围与变化见[版本说明](docs/RELEASE-NOTES.md)，遇到问题先看[常见问题](docs/FAQ.md)。

@@ -271,7 +271,10 @@ async function workspace(
 
 async function navigate(page: Page, name: string) {
   const menu = page.getByRole('button', { name: '打开导航', exact: true });
-  if (await menu.isVisible()) await menu.click();
+  if (page.viewportSize()?.width === 390) {
+    await expect(menu).toBeVisible();
+    await menu.click();
+  }
   await page
     .getByRole('navigation', { name: '工作台导航', exact: true })
     .filter({ visible: true })
@@ -284,6 +287,12 @@ async function closeSheet(page: Page, name: string) {
   const sheet = page.getByRole('dialog', { name, exact: true });
   await sheet.getByRole('button', { name: '关闭面板', exact: true }).click();
   await expect(sheet).toHaveCount(0);
+}
+
+async function openSourceTool(page: Page, name: '链接采集' | 'RSS 订阅' | '网络搜索') {
+  await page.getByRole('button', { name: '获取资料', exact: true }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+  return page.getByRole('dialog', { name, exact: true });
 }
 
 async function noOverflow(page: Page) {
@@ -366,20 +375,22 @@ for (const viewport of [
       expect(fixture.calls.filter((call) => call.path === '/sources/jobs')).toEqual([]);
       await noOverflow(page);
       await page.screenshot({ path: testInfo.outputPath('sources-library.png'), fullPage: true });
-      await page.getByRole('button', { name: '获取资料', exact: true }).click();
+      await openSourceTool(page, '链接采集');
       await expect(page.getByLabel('原文链接', { exact: true })).toBeFocused();
-      await page.getByRole('button', { name: '搜索资料', exact: true }).click();
+      await closeSheet(page, '链接采集');
+      await openSourceTool(page, '网络搜索');
       await page.getByLabel('搜索词', { exact: true }).fill('只输入不提交');
-      await page.getByRole('button', { name: '收起获取面板', exact: true }).click();
-      await page.getByRole('button', { name: '获取资料', exact: true }).click();
+      await closeSheet(page, '网络搜索');
+      await openSourceTool(page, '网络搜索');
       await expect(page.getByLabel('搜索词', { exact: true })).toHaveValue('只输入不提交');
-      await sheetPosition(page.getByRole('dialog', { name: '获取资料', exact: true }), page);
-      await closeSheet(page, '获取资料');
-      await page.getByRole('button', { name: 'RSS 订阅', exact: true }).click();
+      await sheetPosition(page.getByRole('dialog', { name: '网络搜索', exact: true }), page);
+      await closeSheet(page, '网络搜索');
+      await openSourceTool(page, 'RSS 订阅');
       const rss = page.getByRole('dialog', { name: 'RSS 订阅', exact: true });
       await expect(rss.getByText('参考订阅', { exact: true })).toBeVisible();
       await sheetPosition(rss, page);
       await closeSheet(page, 'RSS 订阅');
+      await openSourceTool(page, '网络搜索');
       await page.getByRole('button', { name: '搜索设置', exact: true }).first().click();
       const settings = page.getByRole('dialog', { name: '搜索设置', exact: true });
       await expect(settings.getByLabel('Tavily API Key', { exact: true })).toHaveValue('');
@@ -494,7 +505,7 @@ for (const viewport of [
       expect(
         await page.evaluate(() => sessionStorage.getItem('tattoo:sources:last-job')),
       ).toBeNull();
-      await page.getByRole('button', { name: '获取资料', exact: true }).click();
+      await openSourceTool(page, '链接采集');
       await page
         .getByLabel('原文链接', { exact: true })
         .fill('https://sources.example.com/after-missing');
@@ -532,7 +543,7 @@ for (const viewport of [
       expect(unresolved.unexpected).toEqual([]);
     });
 
-    test('搜索候选只在任务记录展示，选择后预填采集表单且明确提交才采集', async ({ page }) => {
+    test('历史搜索候选仍可在任务记录找回，预填采集表单后明确提交才采集', async ({ page }) => {
       const fixture = await workspace(page);
       await navigate(page, '任务记录');
       await page.getByRole('tab', { name: '资料采集与搜索', exact: true }).click();
@@ -546,7 +557,7 @@ for (const viewport of [
       await expect(
         page.getByRole('heading', { name: '资料', exact: true, includeHidden: true }),
       ).toBeVisible();
-      const acquisition = page.getByRole('dialog', { name: '获取资料', exact: true });
+      const acquisition = page.getByRole('dialog', { name: '链接采集', exact: true });
       await expect(acquisition.getByLabel('原文链接', { exact: true })).toHaveValue(
         'https://sources.example.com/candidate',
       );
@@ -573,6 +584,7 @@ for (const viewport of [
     test('搜索配置关闭先确认，继续编辑保留密钥；模型配置离开可取消且不会覆盖', async ({ page }) => {
       const fixture = await workspace(page);
       await navigate(page, '资料');
+      await openSourceTool(page, '网络搜索');
       await page.getByRole('button', { name: '搜索设置', exact: true }).click();
       const settings = page.getByRole('dialog', { name: '搜索设置', exact: true });
       await settings
@@ -588,7 +600,7 @@ for (const viewport of [
       await expect(settings.getByLabel('Tavily API Key', { exact: true })).toHaveValue(
         'p15-local-fake-key',
       );
-      await settings.getByRole('button', { name: '关闭', exact: true }).click();
+      await settings.getByRole('button', { name: '关闭面板', exact: true }).click();
       await confirmation.getByRole('button', { name: '放弃修改', exact: true }).click();
       await expect(settings).toHaveCount(0);
       await page.getByRole('button', { name: '搜索设置', exact: true }).click();
@@ -597,6 +609,7 @@ for (const viewport of [
       );
       await expect(settings.getByLabel('Tavily API Key', { exact: true })).toHaveValue('');
       await closeSheet(page, '搜索设置');
+      await closeSheet(page, '网络搜索');
       await navigate(page, '模型配置');
       const text = page.getByRole('region', { name: '文本模型', exact: true });
       await text.getByLabel('模型名称', { exact: true }).fill('尚未保存的名称');

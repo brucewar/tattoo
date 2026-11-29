@@ -19,7 +19,7 @@ if (
 const password = randomBytes(24).toString('hex');
 const content = [
   '# Generated locally. Do not commit this file.',
-  'TATTOO_VERSION=0.1.0-rc.3',
+  'TATTOO_VERSION=0.1.0-rc.4',
   'APP_ADDITIONAL_ORIGINS=',
   `POSTGRES_PASSWORD=${password}`,
   `DATABASE_URL=postgresql://tattoo:${password}@127.0.0.1:55433/tattoo`,

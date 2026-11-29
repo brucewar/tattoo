@@ -1,9 +1,9 @@
 # Tattoo 分阶段实施计划
 
-- 状态：Accepted / 已确认（2026-11-28）
-- 版本：0.12（2026-11-28）
+- 状态：Accepted / 已确认（2026-11-29）
+- 版本：0.13（2026-11-29）
 - 项目：Tattoo；仓库：[brucewar/tattoo](https://github.com/brucewar/tattoo)
-- 依据：[SPEC](SPEC.md) v0.11、[技术设计](ARCHITECTURE.md)
+- 依据：[SPEC](SPEC.md) v0.13、[技术设计](ARCHITECTURE.md)
 - 进度规则：仅有代码不算完成；通过对应验收并记录证据后才能勾选。
 - 当前状态：P0/P1/P3/P4 已验证；P5 通用 Docker 运维与自动验收通过，交付候选版本。P2/P5 的真实公众号验收仍待执行，不能宣布第一阶段全部验收完成。
 - 2026-11-23：P6–P8 模型配置与 AI 创作的实现及模拟自动验收完成，真实模型服务验收未执行；P9/P10 资料获取和多平台导出保持未完成。
@@ -255,6 +255,18 @@ P9 的实现与本机证据见 [验证记录](P9-VERIFICATION.md)。P10 的操�
 
 详细范围见 [SPEC 第 16 节](SPEC.md#16-工作台交互分层与页面职责2026-11-28已确认) 和 [OpenSpec 交互整理](../openspec/changes/refine-workspace-interactions/proposal.md)，实际检查见 [P15 验证记录](P15-VERIFICATION.md)。本地源码修改不等同于新镜像发布或 NAS 已升级，品牌资产接入单列。
 
+### P17 资料获取流程整理
+
+用户于 2026-11-29 要求继续简化资料页，并将链接、RSS 和搜索的获取与配置方式分开。P16 页面聚焦与品牌接入的历史验证保留，本项进一步修订当前搜索候选的呈现位置。
+
+- [x] 保持资料库主视图，通过统一入口进入三种独立获取面板，RSS 新增表单按需展开。
+- [x] 网络搜索保留当前候选及显式采集，搜索配置独立往返；历史结果继续在任务记录找回。
+- [x] 分离资料库、订阅和配置的读取与错误状态，完善表单收起及真正离开时的草稿保护。
+- [x] 保留原请求标识、未知提交恢复、搜索配置保护与禁止自动收费重试，完成桌面、手机、主题及既有资料回归。
+- [x] 完成对应类型、构建、格式和 OpenSpec 检查，并记录实际通过与未执行范围。
+
+范围与可观察场景见 [OpenSpec 提案](../openspec/changes/simplify-source-workflows/proposal.md)、[设计](../openspec/changes/simplify-source-workflows/design.md)、[流程规格](../openspec/changes/simplify-source-workflows/specs/source-workflows/spec.md)、[页面职责修订](../openspec/changes/simplify-source-workflows/specs/workspace-focus/spec.md)及[实施清单](../openspec/changes/simplify-source-workflows/tasks.md)，实际检查见 [P17 验证记录](P17-VERIFICATION.md)。不新增后端、数据库迁移或依赖；本地改版、GHCR 发布与 NAS 部署分别记录。
+
 ## GitHub Pages 演示（2026-11-28）
 
 - [x] 复用工作台，增加独立静态演示构建、浏览器内文章与修订、固定 AI 示例及重置入口。
@@ -285,6 +297,8 @@ P9 的实现与本机证据见 [验证记录](P9-VERIFICATION.md)。P10 的操�
 - 原有代码在需求定稿前产生：只视作候选脚手架，测试和验收从零记录。
 
 ## 变更记录
+
+2026-11-29，v0.13：P17 按获取方式分离链接采集、RSS 订阅、网络搜索与搜索配置；当前搜索候选留在获取工作区，历史任务仍集中在记录页，补齐独立加载及输入保护。实际进度按[增量清单](../openspec/changes/simplify-source-workflows/tasks.md)与[P17 验证记录](P17-VERIFICATION.md)维护，不沿用 P16 的已通过结果。
 
 2026-11-29：用户确认资料与模型配置页继续聚焦、任务详情集中到任务记录，并正式接入已有 Logo 和 favicon；按[增量清单](../openspec/changes/focus-settings-and-brand/tasks.md)实施与验证。
 
