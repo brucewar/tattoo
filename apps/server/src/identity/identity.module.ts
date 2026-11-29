@@ -22,6 +22,7 @@ import {
   totpCancelInput,
 } from '@tattoo/contracts';
 import type { Config } from '../config';
+import { requestCookieSecure } from '../request-origin';
 import {
   IdentityService,
   sessionCookieName,
@@ -38,25 +39,29 @@ class IdentityController {
     @Inject('APP_CONFIG') private readonly config: Config,
   ) {}
 
-  private clearChallenge(response: Response) {
+  private clearChallenge(request: Request, response: Response) {
     response.clearCookie(challengeCookieName, {
       httpOnly: true,
       sameSite: 'strict',
-      secure: this.config.COOKIE_SECURE,
+      secure: requestCookieSecure(request, this.config),
       path: '/api/v1/auth',
     });
   }
 
-  private setSession(response: Response, session: { token: string; expiresAt: Date }) {
+  private setSession(
+    request: Request,
+    response: Response,
+    session: { token: string; expiresAt: Date },
+  ) {
     response.cookie(sessionCookieName, session.token, {
       httpOnly: true,
       sameSite: 'strict',
-      secure: this.config.COOKIE_SECURE,
+      secure: requestCookieSecure(request, this.config),
       path: '/api/v1',
       expires: session.expiresAt,
       maxAge: sessionDurationMilliseconds,
     });
-    this.clearChallenge(response);
+    this.clearChallenge(request, response);
     response.setHeader('Cache-Control', 'no-store');
   }
 
@@ -79,7 +84,7 @@ class IdentityController {
       response.cookie(challengeCookieName, result.challengeToken, {
         httpOnly: true,
         sameSite: 'strict',
-        secure: this.config.COOKIE_SECURE,
+        secure: requestCookieSecure(request, this.config),
         path: '/api/v1/auth',
         expires: result.expiresAt,
         maxAge: challengeDurationMilliseconds,
@@ -87,7 +92,7 @@ class IdentityController {
       return { data: { mfaRequired: true, challengeExpiresAt: result.expiresAt.toISOString() } };
     }
     if (!('token' in result)) throw new Error('登录结果无效');
-    this.setSession(response, result);
+    this.setSession(request, response, result);
     return { data: { ...result.user, remoteWritesEnabled: this.config.REMOTE_WRITES_ENABLED } };
   }
 
@@ -106,7 +111,7 @@ class IdentityController {
       parsed.data.code,
       request.ip ?? 'unknown',
     );
-    this.setSession(response, result);
+    this.setSession(request, response, result);
     return { data: { ...result.user, remoteWritesEnabled: this.config.REMOTE_WRITES_ENABLED } };
   }
 
@@ -115,7 +120,7 @@ class IdentityController {
   async cancelLogin(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     response.setHeader('Cache-Control', 'no-store');
     await this.identity.cancelLoginChallenge(request.headers.cookie);
-    this.clearChallenge(response);
+    this.clearChallenge(request, response);
     return { data: { cancelled: true } };
   }
 
@@ -144,7 +149,7 @@ class IdentityController {
       parsed.data.newPassword,
       parsed.data.code,
     );
-    this.setSession(response, result.session);
+    this.setSession(request, response, result.session);
     return { data: result.status };
   }
 
@@ -180,7 +185,7 @@ class IdentityController {
       parsed.data.setupId,
       parsed.data.code,
     );
-    this.setSession(response, result.session);
+    this.setSession(request, response, result.session);
     return { data: { ...result.status, recoveryCodes: result.recoveryCodes } };
   }
 
@@ -216,7 +221,7 @@ class IdentityController {
       parsed.data.currentPassword,
       parsed.data.code ?? '',
     );
-    this.setSession(response, result.session);
+    this.setSession(request, response, result.session);
     return { data: result.status };
   }
 
@@ -236,7 +241,7 @@ class IdentityController {
       parsed.data.currentPassword,
       parsed.data.code ?? '',
     );
-    this.setSession(response, result.session);
+    this.setSession(request, response, result.session);
     return { data: { ...result.status, recoveryCodes: result.recoveryCodes } };
   }
 
@@ -274,11 +279,11 @@ class IdentityController {
     response.setHeader('Cache-Control', 'no-store');
     await this.identity.logout(request.headers.cookie);
     await this.identity.cancelLoginChallenge(request.headers.cookie);
-    this.clearChallenge(response);
+    this.clearChallenge(request, response);
     response.clearCookie(sessionCookieName, {
       httpOnly: true,
       sameSite: 'strict',
-      secure: this.config.COOKIE_SECURE,
+      secure: requestCookieSecure(request, this.config),
       path: '/api/v1',
     });
     response.setHeader('Cache-Control', 'no-store');

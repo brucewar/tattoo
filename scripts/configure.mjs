@@ -11,6 +11,7 @@ const { values } = parseArgs({
 const origin = new URL(values.origin);
 if (
   !['http:', 'https:'].includes(origin.protocol) ||
+  origin.hostname.includes('*') ||
   origin.origin !== values.origin ||
   /[\r\n]/.test(values.output)
 )
@@ -18,14 +19,14 @@ if (
 const password = randomBytes(24).toString('hex');
 const content = [
   '# Generated locally. Do not commit this file.',
-  'TATTOO_VERSION=0.1.0-rc.2',
+  'TATTOO_VERSION=0.1.0-rc.3',
+  'APP_ADDITIONAL_ORIGINS=',
   `POSTGRES_PASSWORD=${password}`,
   `DATABASE_URL=postgresql://tattoo:${password}@127.0.0.1:55433/tattoo`,
   `APP_ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,
   `APP_ORIGIN=${origin.origin}`,
   'ADMIN_EMAIL=admin@example.com',
   `ADMIN_PASSWORD=${randomBytes(24).toString('base64url')}`,
-  `COOKIE_SECURE=${origin.protocol === 'https:'}`,
   'STORAGE_PATH=./data/assets',
   'REMOTE_WRITES_ENABLED=false',
   'WEB_PORT=8080',

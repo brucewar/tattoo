@@ -4,21 +4,21 @@
 
 使用 Docker Compose 拉取镜像即可运行 Tattoo，宿主机不需要 Node.js、npm 或源码。以下步骤适用于支持 Linux 容器的 Docker 主机，包括 NAS；首次配置通过应用镜像生成。
 
-本页适用于 `0.1.0-rc.2` 候选版本。发布状态、源码关联与准确镜像 digest 见[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.2)，版本差异见[版本说明](RELEASE-NOTES.md)。
+本页面向 `0.1.0-rc.3` 修复候选版本。实际发布状态、源码关联与准确镜像 digest 见[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.3)和[版本说明](RELEASE-NOTES.md)。
 
 ## 部署前确认
 
 | 项目           | 当前支持情况                                                                                                         |
 | -------------- | -------------------------------------------------------------------------------------------------------------------- |
-| 发布版本       | `0.1.0-rc.2`，候选版                                                                                                 |
-| 应用镜像       | `ghcr.io/brucewar/tattoo:0.1.0-rc.2`                                                                                 |
+| 目标版本       | `0.1.0-rc.3`，修复候选版                                                                                             |
+| 应用镜像       | `ghcr.io/brucewar/tattoo:0.1.0-rc.3`                                                                                 |
 | CPU / 容器平台 | 目标平台 `linux/amd64`（x86-64）；当前没有 ARM 镜像                                                                  |
 | 容器环境       | Docker Engine 与 Docker Compose v2，需支持下文的 `--wait`、`--wait-timeout` 参数；Docker Desktop 使用 Linux 容器模式 |
 | Web 端口       | 默认 `8080`，可修改                                                                                                  |
 | 持久数据       | PostgreSQL 数据库和图片素材分别保存在 Docker 命名卷中                                                                |
 | 运行服务       | `api`、`worker`、`postgres` 三个容器；API 与 Worker 共用一个 Tattoo 镜像                                             |
 
-不限定 NAS 品牌或型号；请先确认 CPU 架构和容器环境。本候选版本的 Docker 与发布验证按[验收记录](P14-VERIFICATION.md)更新，真实模型、Tavily 和微信接口仍需使用自己的配置验证。
+不限定 NAS 品牌或型号；请先确认 CPU 架构和容器环境。本次修复的检查状态以版本说明为准；[P14 验收记录](P14-VERIFICATION.md)是 rc.2 的账户安全与部署历史证据。真实模型、Tavily 和微信接口仍需使用自己的配置验证。
 
 选择一个长期保留的部署目录，下面的 `compose.yaml` 和 `.env` 都保存在其中。部署时需能访问 GHCR、Docker Hub 和 GitHub 原始文件地址。
 
@@ -34,9 +34,9 @@
 ```bash
 mkdir tattoo
 cd tattoo
-curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.2/compose.yaml -o compose.yaml
-docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.2
-docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.2 node scripts/configure.mjs --output /config/.env
+curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.3/compose.yaml -o compose.yaml
+docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.3
+docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.3 node scripts/configure.mjs --output /config/.env
 ```
 
 配置以当前用户身份写入，避免生成只有其他用户可读的文件。若通过远程 Docker context 操作主机，绑定目录必须在 Docker 主机上可见；最直接的方式是在主机终端完成这一步。
@@ -51,12 +51,12 @@ docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),targ
 ```powershell
 New-Item -ItemType Directory -Path tattoo
 Set-Location tattoo
-docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.2
-docker run --rm --mount "type=bind,source=$((Get-Location).Path),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.2 node --input-type=module -e "import { writeFile } from 'node:fs/promises'; const response = await fetch('https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.2/compose.yaml'); if (!response.ok) throw new Error('Compose download failed: ' + response.status); await writeFile('/config/compose.yaml', await response.text(), { flag: 'wx' });"
-docker run --rm --mount "type=bind,source=$((Get-Location).Path),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.2 node scripts/configure.mjs --output /config/.env
+docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.3
+docker run --rm --mount "type=bind,source=$((Get-Location).Path),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.3 node --input-type=module -e "import { writeFile } from 'node:fs/promises'; const response = await fetch('https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.3/compose.yaml'); if (!response.ok) throw new Error('Compose download failed: ' + response.status); await writeFile('/config/compose.yaml', await response.text(), { flag: 'wx' });"
+docker run --rm --mount "type=bind,source=$((Get-Location).Path),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.3 node scripts/configure.mjs --output /config/.env
 ```
 
-该方式通过应用镜像内的 Node.js 下载 Compose，正常校验 HTTPS 证书，不依赖宿主 Node.js 或 PowerShell 的证书链环境。也可从[固定版本的 Compose](https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.2/compose.yaml) 手动保存文件，再执行最后一条配置命令。
+该方式通过应用镜像内的 Node.js 下载 Compose，正常校验 HTTPS 证书，不依赖宿主 Node.js 或 PowerShell 的证书链环境。也可从[固定版本的 Compose](https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.3/compose.yaml) 手动保存文件，再执行最后一条配置命令。
 
 </details>
 
@@ -64,23 +64,25 @@ docker run --rm --mount "type=bind,source=$((Get-Location).Path),target=/config"
 
 ## 2. 设置浏览器访问地址
 
-用本机编辑器打开 `.env`，优先核对 `APP_ORIGIN` 和 `WEB_PORT`：
+用本机编辑器打开 `.env`，核对宿主 `WEB_PORT` 和主要入口 `APP_ORIGIN`：
 
-- 只在 Docker 主机上访问：默认 `http://localhost:8080`。
-- 从局域网电脑或手机访问：例如 `http://192.168.1.20:8080`，将示例 IP 换成 Docker 主机的实际地址。
-- 使用域名与反向代理：例如 `https://tattoo.example.com`，配置见[局域网与 HTTPS](OPERATIONS.md#局域网与-https)。
+- 局域网直接使用 `http://192.168.1.20:8080`；把示例 IP 换成 NAS 的实际私网 IP。此类直接 IP 访问严格同源时自动接受，无需每个 IP 都加入配置。
+- 在 Docker 主机本机也可使用 `http://localhost:8080` 或 loopback IP；其他电脑上的 `localhost` 指它自己。
+- 使用域名或反向代理时，将 `APP_ORIGIN` 设为实际域名入口，例如 `https://tattoo.example.com`。局域网 IP 入口仍可使用。
+- 有第二个域名时，可选配置 `APP_ADDITIONAL_ORIGINS=https://writing.example.com`；多个完整来源用逗号分隔，不支持通配符。
 
-`APP_ORIGIN` 必须与浏览器实际使用的协议、主机和端口一致，不含路径。改变 Web 端口时一并更新访问地址。
+域名来源必须包含实际协议、主机和非默认端口，不含路径。直接 LAN 来源要求其主机、端口和协议与实际请求一致；自动允许 IP 不等于信任任意域名。反向代理保留 Host 和 Origin，配置及 Cookie 行为见[访问地址说明](ACCESS-ADDRESSES.md)。
 
-| 配置                             | 首次部署如何处理                             |
-| -------------------------------- | -------------------------------------------- |
-| `TATTOO_VERSION=0.1.0-rc.2`      | 保持固定候选版本                             |
-| `APP_ORIGIN`                     | 改成上面确定的浏览器访问来源                 |
-| `WEB_PORT=8080`                  | 未被占用时保留；占用时换一个端口             |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | 用于首次登录；密码已随机生成，可在启动前修改 |
-| `APP_ENCRYPTION_KEY`             | 保留生成值，独立备份；升级时不更换           |
-| `POSTGRES_PASSWORD`              | 保留生成值；已有数据库不随意更换密码         |
-| `REMOTE_WRITES_ENABLED=false`    | 暂时保持关闭；不影响手写或明确发起的 AI 创作 |
+| 配置                             | 首次部署如何处理                                           |
+| -------------------------------- | ---------------------------------------------------------- |
+| `TATTOO_VERSION=0.1.0-rc.3`      | 保持固定候选版本                                           |
+| `APP_ORIGIN`                     | 主要域名或反向代理入口；仅 LAN 使用时也可填实际 IP 来源    |
+| `APP_ADDITIONAL_ORIGINS`         | 可选，额外域名的完整来源，用逗号分隔；直接 LAN IP 不需登记 |
+| `WEB_PORT=8080`                  | 未被占用时保留；占用时换一个端口                           |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | 用于首次登录；密码已随机生成，可在启动前修改               |
+| `APP_ENCRYPTION_KEY`             | 保留生成值，独立备份；升级时不更换                         |
+| `POSTGRES_PASSWORD`              | 保留生成值；已有数据库不随意更换密码                       |
+| `REMOTE_WRITES_ENABLED=false`    | 暂时保持关闭；不影响手写或明确发起的 AI 创作               |
 
 管理员只在空实例首次初始化。已有管理员不会被 `.env` 中的新密码覆盖，忘记密码见[管理员密码恢复](OPERATIONS.md#管理员密码恢复)。不要公开 `.env` 或把它提交到仓库。
 
@@ -95,7 +97,7 @@ docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 docker compose ps
 ```
 
-打开配置的 `APP_ORIGIN`，使用 `.env` 中的管理员邮箱和密码登录。部署在 NAS 上时，浏览器应访问 NAS 的地址，而不是访问浏览器所在电脑的 `localhost`。
+打开 NAS 的实际局域网 URL 或已配置并可达的域名，使用 `.env` 中的管理员邮箱和密码登录。两个主机地址各自登录、共用数据。部署在 NAS 上时，不要把浏览器所在电脑的 `localhost` 当成 NAS。
 
 启动时会自动执行数据库迁移；迁移失败则 API 不启动，Worker 等 API 健康后再启动。只有 API 发布 Web 端口，Worker 和数据库不直接对外开放。遇到问题先查看[启动与登录排查](FAQ.md#页面打不开或登录失败怎么排查)。
 
@@ -127,7 +129,7 @@ TATTOO_IMAGE=ghcr.io/brucewar/tattoo@sha256:<发布摘要中的完整摘要值>
 
 | 标签                    | 用途                                    |
 | ----------------------- | --------------------------------------- |
-| `0.1.0-rc.2` 等固定版本 | 个人部署优先使用，明确选择升级时机      |
+| `0.1.0-rc.3` 等固定版本 | 发布完成后使用，明确选择升级时机        |
 | `sha-<40位提交哈希>`    | 定位通过 CI 的具体提交                  |
 | `edge`                  | 主分支持续更新的开发版本                |
 | `latest`                | 正式版本发布成功才更新；RC 不更新此标签 |

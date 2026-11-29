@@ -4,7 +4,7 @@
 
 日常启动、日志与升级在部署目录执行。备份和恢复使用匹配版本的管理工具，下面会分别标明命令执行位置。第一次安装请从[部署指南](DEPLOYMENT.md)开始。
 
-下文下载与镜像保存示例针对 `0.1.0-rc.2`，发布状态与镜像 digest 见[版本说明](RELEASE-NOTES.md)中的标签流水线。已部署的旧版本继续保留匹配工具、原配置和主密钥；不要为升级重新生成配置。
+下文下载与镜像保存示例针对目标修复版 `0.1.0-rc.3`；本地验证与发布证据正在补齐，实际可用状态及镜像 digest 见[版本说明](RELEASE-NOTES.md)中的标签流水线。已部署的旧版本继续保留匹配工具、原配置和主密钥；不要为升级重新生成配置。
 
 ## 查看状态与日志
 
@@ -28,20 +28,29 @@ docker compose -p tattoo --env-file .env logs --tail 100 postgres
 
 ## 局域网与 HTTPS
 
-在 `.env` 中设置浏览器实际使用的来源：
+rc.3 的直接局域网访问不需要逐 IP 登记：浏览器使用 NAS 的私网 IP、loopback IP 或 `localhost`，且来源的主机、端口和协议与实际请求一致时，应用自动接受。例如 NAS 的 `http://192.168.1.20:8080` 与已配置域名可同时使用，不必反复改 `APP_ORIGIN`。
 
-- 局域网：例如 `APP_ORIGIN=http://192.168.1.20:8080`，替换为实际主机地址与端口。
-- 域名与 HTTPS：例如 `APP_ORIGIN=https://tattoo.example.com`，由已有反向代理终止 TLS 并代理到 Web 端口。
+域名与反向代理入口仍明确配置：
 
-来源包含协议、主机和非默认端口，不包含路径。改动后在部署目录重新创建应用容器：
+```dotenv
+APP_ORIGIN=https://tattoo.example.com
+# 可选：另一个完整域名来源；多个来源用逗号分隔
+APP_ADDITIONAL_ORIGINS=https://writing.example.com
+```
+
+来源包含实际协议、主机和非默认端口，不包含路径；不支持通配符。只在 LAN 使用时，`APP_ORIGIN` 也可填写实际 IP 来源。额外域名配置可留空，私网 IP 自动接受不适用于任意主机名。改动环境配置后，在部署目录重新创建 API 与 Worker：
 
 ```bash
 docker compose -p tattoo --env-file .env up -d --no-build --force-recreate --wait --wait-timeout 180 api worker
 ```
 
-反向代理保留请求的 Host 和 Origin，允许上传 10 MiB 图片，并留出请求头与传输开销。生成任务异步执行，不要求代理等待整个模型调用。完成后按实际域名检查登录、刷新、保存和退出。
+群晖 Container Manager 用户可在原项目的 YAML 配置中修改这些环境变量，并按新配置构建/重新部署后启动；单独“重新启动”旧容器不会应用新环境。保留原密码、主密钥、项目名和数据卷，不重新生成初始化配置。
 
-Docker 配置根据 `APP_ORIGIN` 决定会话 Cookie 的 Secure 属性，HTTPS 来源使用 Secure Cookie。当前 Compose 未传入单独的 `COOKIE_SECURE` 变量，以 `APP_ORIGIN` 为准。应用写请求校验来源，浏览器地址必须与配置一致。
+HTTPS 由已有反向代理终止 TLS，并转发到 NAS 的 Web 宿主端口。代理保留原请求的 Host 和 Origin，允许上传 10 MiB 图片，并留出请求头与传输开销。应用继续使用 `trust proxy=false`，不依赖客户端可提交的 `X-Forwarded-*`，也无需放宽 CORS。生成任务异步执行，不要求代理等待整个模型调用。
+
+Cookie 按可信入口区分：配置的 HTTPS 域名使用 Secure Cookie，直接 HTTP LAN 使用非 Secure Cookie。默认 Compose 未单独传入 `COOKIE_SECURE`；源码或自定义部署若显式设置为 `true`，仍会强制 Secure。不同主机地址各自保存登录会话、访问同一份数据库内容；需要分别登录，已启用 TOTP 时使用下一组未使用的动态码。
+
+完成后分别检查两个入口的登录、刷新、保存和退出。连接超时或被拒绝先查 DNS、防火墙和端口转发；页面能打开但写请求报 403“请求来源无效”，再查来源与代理头。详细条件见[访问地址说明](ACCESS-ADDRESSES.md)。
 
 ## 微信接入与家宽出口
 
@@ -85,7 +94,7 @@ docker compose -p tattoo --env-file .env up -d --no-build --force-recreate --wai
 以当前候选版为例，在自己的工作目录取得固定版本源码：
 
 ```bash
-git clone --branch v0.1.0-rc.2 --depth 1 https://github.com/brucewar/tattoo.git tattoo-tools
+git clone --branch v0.1.0-rc.3 --depth 1 https://github.com/brucewar/tattoo.git tattoo-tools
 cd tattoo-tools
 node --version
 docker context show
@@ -93,7 +102,7 @@ docker compose version
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ```
 
-不使用 Git 时，可以下载[该版本源码 ZIP](https://github.com/brucewar/tattoo/archive/refs/tags/v0.1.0-rc.2.zip)，解压后进入包含 `scripts` 的目录。后续升级要使用对应版本工具；旧备份使用备份时匹配的工具、Compose 和镜像，不用新工具假定兼容旧数据库。
+不使用 Git 时，可以下载[该版本源码 ZIP](https://github.com/brucewar/tattoo/archive/refs/tags/v0.1.0-rc.3.zip)，解压后进入包含 `scripts` 的目录。目标版本发布完成后再获取对应标签；旧备份始终使用备份时匹配的工具、Compose 和镜像，不用新工具假定兼容旧数据库。
 
 Docker context 决定操作哪个主机，`DOCKER_CONTEXT`、`DOCKER_HOST` 也可能改变目标。备份归档保存到管理电脑，数据库与素材卷位于 Docker 主机；工具通过标准输入输出传送归档，不要求共享文件路径。远程 context 的连接与认证由管理者配置。[Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/)
 
@@ -142,13 +151,13 @@ docker compose -p tattoo --env-file .env up -d --no-build --wait --wait-timeout 
 在部署目录查看 `docker compose images`。若按本指南使用当前候选版，可把镜像另存到管理电脑：
 
 ```bash
-docker image save --output ../tattoo-backups/tattoo-rc2-images.tar ghcr.io/brucewar/tattoo:0.1.0-rc.2 postgres:16-alpine
+docker image save --output ../tattoo-backups/tattoo-rc3-images.tar ghcr.io/brucewar/tattoo:0.1.0-rc.3 postgres:16-alpine
 ```
 
 使用 `TATTOO_IMAGE` 或源码镜像时，替换为实际使用的镜像引用；不要把上面的候选版名称当作所有备份的固定值。在目标 Docker context 中加载：
 
 ```bash
-docker image load --input ../tattoo-backups/tattoo-rc2-images.tar
+docker image load --input ../tattoo-backups/tattoo-rc3-images.tar
 ```
 
 `save/load` 不包含数据卷和 `.env`。使用命令的文件参数保存二进制归档，避免 Shell 文本重定向改动内容。[Docker image save](https://docs.docker.com/reference/cli/docker/image/save/)

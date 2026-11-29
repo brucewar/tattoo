@@ -7,6 +7,29 @@ readEnvironment({ path: resolve(repositoryRoot, '.env') });
 
 const flag = z.enum(['true', 'false']).transform((value) => value === 'true');
 
+function appOrigin(value: string, field: string): URL {
+  const message = `${field} 必须是 http/https 来源，不包含路径、凭证、查询、片段或通配符`;
+  const input = value.trim();
+  if (/[\u0000-\u0020\u007f\\@?#]/.test(input)) throw new Error(message);
+  let origin: URL;
+  try {
+    origin = new URL(input);
+  } catch {
+    throw new Error(message);
+  }
+  if (
+    !['http:', 'https:'].includes(origin.protocol) ||
+    origin.hostname.includes('*') ||
+    origin.username ||
+    origin.password ||
+    origin.pathname !== '/' ||
+    origin.search ||
+    origin.hash
+  )
+    throw new Error(message);
+  return origin;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const parsed = z
     .object({
@@ -16,6 +39,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
         .url()
         .refine((value) => /^postgres(ql)?:\/\//.test(value)),
       APP_ORIGIN: z.string().url().default('http://localhost:8080'),
+      APP_ADDITIONAL_ORIGINS: z.string().default(''),
       APP_ENCRYPTION_KEY: z
         .string()
         .refine(
@@ -58,17 +82,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     )
       throw new Error('SOURCES_TEST_ORIGIN 只允许测试环境中的精确 HTTP 环回来源');
   }
-  const origin = new URL(config.APP_ORIGIN);
-  if (
-    !['http:', 'https:'].includes(origin.protocol) ||
-    origin.username ||
-    origin.password ||
-    origin.pathname !== '/' ||
-    origin.search ||
-    origin.hash
-  ) {
-    throw new Error('APP_ORIGIN 必须是 http/https 来源，不包含路径、凭证、查询或片段');
-  }
+  const origin = appOrigin(config.APP_ORIGIN, 'APP_ORIGIN');
+  const additionalOrigins = config.APP_ADDITIONAL_ORIGINS.trim()
+    ? config.APP_ADDITIONAL_ORIGINS.split(',').map((value) =>
+        appOrigin(value.trim(), 'APP_ADDITIONAL_ORIGINS'),
+      )
+    : [];
+  const trustedOrigins = [
+    ...new Set([origin.origin, ...additionalOrigins.map((item) => item.origin)]),
+  ];
   if (
     config.WECHAT_API_BASE !== 'https://api.weixin.qq.com' &&
     !(config.NODE_ENV === 'test' && config.ALLOW_MOCK_WECHAT)
@@ -76,10 +98,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('非官方微信地址只允许在显式启用的 test 环境使用');
   }
   const secure = config.COOKIE_SECURE ?? origin.protocol === 'https:';
-  if (origin.protocol === 'https:' && !secure) throw new Error('HTTPS 环境必须启用 Secure Cookie');
+  if (
+    (origin.protocol === 'https:' && !secure) ||
+    (config.COOKIE_SECURE === false && additionalOrigins.some((item) => item.protocol === 'https:'))
+  )
+    throw new Error('HTTPS 环境必须启用 Secure Cookie');
   return {
     ...config,
     APP_ORIGIN: origin.origin,
+    TRUSTED_APP_ORIGINS: trustedOrigins,
+    COOKIE_SECURE_EXPLICIT: config.COOKIE_SECURE,
     COOKIE_SECURE: secure,
     STORAGE_PATH: resolve(repositoryRoot, config.STORAGE_PATH),
   };

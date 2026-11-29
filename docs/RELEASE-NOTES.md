@@ -2,6 +2,23 @@
 
 [文档首页](README.md) · [部署指南](DEPLOYMENT.md) · [运行维护](OPERATIONS.md)
 
+## 0.1.0-rc.3 · 2026-11-29
+
+本修复候选版：`ghcr.io/brucewar/tattoo:0.1.0-rc.3`，平台仍为 `linux/amd64`。本地 374 项单元、36 项真实 API/账户安全、类型、生产构建与 Docker 备份恢复已通过，详细见[验证记录](ACCESS-VERIFICATION.md)。CI、GHCR 发布、实际提交与准确 digest 以[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.3)为准。RC 不更新 `latest`。
+
+### LAN 与域名入口
+
+- 直接使用私网 IP、loopback IP 或 `localhost` 时，在 Origin 的主机、端口和协议与实际请求一致的条件下自动接受，无需逐 IP 登记。
+- `APP_ORIGIN` 继续声明主要域名或反向代理入口；可选 `APP_ADDITIONAL_ORIGINS` 接受逗号分隔的额外完整来源，不支持通配符。
+- 可信 HTTPS 来源使用 Secure Cookie，直接 HTTP LAN 可独立登录；不同主机地址各自保留会话、共用同一份数据。
+- 保留会话认证、自定义请求标记、Strict 且 host-only 的 Cookie；不自动信任任意域名、不放宽 CORS，继续使用 `trust proxy=false`。
+
+使用条件、反向代理与网络错误分流见[访问地址说明](ACCESS-ADDRESSES.md)。
+
+### 从 rc.2 升级
+
+保留现有配置、数据库密码、加密主密钥、项目名和数据卷，将 API 与 Worker 一起更新到修复版；不要用新初始化配置覆盖旧实例。主要域名继续配置在 `APP_ORIGIN`，LAN IP 不需要追加到域名名单；有其他域名时再配置可选项。环境变量变化后按新配置重新创建应用容器，单独 Restart 旧容器不会生效。升级与备份仍按[部署指南](DEPLOYMENT.md#升级与固定镜像)和[运行维护](OPERATIONS.md)执行。
+
 ## 0.1.0-rc.2 · 2026-11-28
 
 本候选版本合并工作台改版与单管理员账户安全，镜像引用为 `ghcr.io/brucewar/tattoo:0.1.0-rc.2`。本地 `linux/amd64` 生产镜像构建、基础部署、完整备份恢复，以及镜像内账户安全、三种外观与字体加载检查已通过。实际 CI、GHCR 发布与拉取结果、源码提交和准确 digest 见[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.2)；RC 不更新 `latest`。

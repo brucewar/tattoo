@@ -18,11 +18,19 @@
 
 先在部署目录执行 `docker compose ps`，再看[服务日志](OPERATIONS.md#查看状态与日志)。确认访问的是 Docker 主机的地址、Web 端口没有占用且允许局域网访问；在另一台电脑浏览时，`localhost` 指那台电脑自己。
 
-登录或写入失败时，核对 `.env` 的 `APP_ORIGIN` 是否与浏览器实际协议、主机和端口完全一致。改动后重新创建 API 和 Worker，见[局域网与 HTTPS](OPERATIONS.md#局域网与-https)。初始管理员来自第一次启动的配置，之后改 `ADMIN_PASSWORD` 不会覆盖已有密码；忘记密码使用[管理员密码恢复](OPERATIONS.md#管理员密码恢复)。
+连接超时或被拒绝时，先查地址解析、防火墙和端口转发；修改应用来源配置不会打开路由器端口。页面能打开、登录却报 403“请求来源无效”时，才排查来源校验：rc.3 的直接私网 IP、loopback IP 或 `localhost` 在实际 Host、端口和协议一致时自动接受；域名则需匹配 `APP_ORIGIN` 或可选的 `APP_ADDITIONAL_ORIGINS`。代理应保留 Host 和 Origin，不通过关闭校验或放宽 CORS 解决。详细说明见[访问地址](ACCESS-ADDRESSES.md)。
+
+改动环境配置后重新创建 API 和 Worker，见[局域网与 HTTPS](OPERATIONS.md#局域网与-https)。初始管理员来自第一次启动的配置，之后改 `ADMIN_PASSWORD` 不会覆盖已有密码；忘记密码使用[管理员密码恢复](OPERATIONS.md#管理员密码恢复)。
+
+## 可以同时用 NAS 局域网 IP 和 HTTPS 域名登录吗？
+
+从 `0.1.0-rc.3` 起可以，不需要为每个 LAN IP 单独登记，也不用反复切换配置。将主要域名入口填入 `APP_ORIGIN`，有额外域名时再按完整来源配置逗号分隔的 `APP_ADDITIONAL_ORIGINS`；直接 IP 访问仍要求严格同源，不自动信任任意主机名。
+
+例如 `http://192.168.1.20:8080` 与 `https://tattoo.example.com` 各自保存会话，需要分别登录，但共用同一份数据库和管理员账号。可信 HTTPS 入口签发 Secure Cookie，直接 HTTP LAN 也能登录；这不表示公网端口已自动开放。版本发布进度见[版本说明](RELEASE-NOTES.md)，条件与代理设置见[访问地址](ACCESS-ADDRESSES.md)。
 
 ## 可以修改密码、使用谷歌或微软验证器吗？
 
-`0.1.0-rc.2` 候选版本的 P14 账户安全提供网页改密、可选 TOTP 双重验证、一次性恢复码和退出其他会话，保留单管理员。Google Authenticator 与 Microsoft Authenticator 均按通用二维码配置；每组动态码成功使用后不能重用，连续操作时等待下一组。版本、发布状态与实际验收见[版本说明](RELEASE-NOTES.md)和[P14 验证记录](P14-VERIFICATION.md)。
+自 `0.1.0-rc.2` 起，P14 账户安全提供网页改密、可选 TOTP 双重验证、一次性恢复码和退出其他会话，保留单管理员。Google Authenticator 与 Microsoft Authenticator 均按通用二维码配置；每组动态码成功使用后不能重用，连续操作时等待下一组。版本、发布状态与实际验收见[版本说明](RELEASE-NOTES.md)和[P14 验证记录](P14-VERIFICATION.md)。
 
 恢复码只在启用或重新生成时显示，重新生成使旧码全部失效。手机不可用时可用未使用恢复码；两者都丢失则需要明确的部署应急重置。普通密码重置仍保留已启用验证器。群晖 Container Manager 无 SSH 操作步骤见[账户安全](ACCOUNT-SECURITY.md)。
 

@@ -2,7 +2,7 @@
 
 [文档首页](README.md) · [开始使用](GETTING-STARTED.md) · [运行维护](OPERATIONS.md) · [常见问题](FAQ.md)
 
-Tattoo 保留单管理员。登录后进入“账户安全”，管理密码、双重验证、恢复码和其他会话。本页适用于 `0.1.0-rc.2` 候选版本的 P14，发布状态与镜像 digest 见[版本说明](RELEASE-NOTES.md)中的标签流水线。实现与实际检查见 [P14 验证记录](P14-VERIFICATION.md)。
+Tattoo 保留单管理员。登录后进入“账户安全”，管理密码、双重验证、恢复码和其他会话。账户安全自 `0.1.0-rc.2` 的 P14 提供，`0.1.0-rc.3` 修复候选版增加 LAN IP 与域名入口的同时使用。当前修复的验证、发布状态与镜像 digest 见[版本说明](RELEASE-NOTES.md)；账户安全的历史检查见 [P14 验证记录](P14-VERIFICATION.md)。
 
 ## 修改密码
 
@@ -51,7 +51,11 @@ Tattoo 保留单管理员。登录后进入“账户安全”，管理密码、�
 
 ## DDNS 与外网访问
 
-从外网访问时使用 HTTPS。DDNS 负责域名解析，仍需由自己的反向代理和证书提供 HTTPS；2FA 不能代替传输加密。`APP_ORIGIN` 与浏览器实际协议、域名和端口保持一致，HTTPS 配置启用 Secure Cookie。设置方法见[局域网与 HTTPS](OPERATIONS.md#局域网与-https)。
+从外网访问时使用 HTTPS。DDNS 负责域名解析，仍需由自己的反向代理和证书提供 HTTPS；2FA 不能代替传输加密。主要域名的完整来源填入 `APP_ORIGIN`，可选额外域名填入逗号分隔的 `APP_ADDITIONAL_ORIGINS`。代理保留 Host 和 Origin，应用不信任任意转发头，也不需要放宽 CORS。
+
+rc.3 可同时使用严格同源的直接 LAN 私网 IP、loopback IP 或 `localhost`，无需逐个登记。可信 HTTPS 入口使用 Secure Cookie，直接 HTTP LAN 使用非 Secure Cookie；默认 Compose 不强制统一 Cookie 协议。不同主机地址各自登录、共用管理员和文章数据，不会新增账号。若刚在一个入口使用过动态码，在另一入口登录时等下一组，成功使用的时间步不能重复。
+
+配置和排查见[访问地址说明](ACCESS-ADDRESSES.md)与[局域网与 HTTPS](OPERATIONS.md#局域网与-https)。
 
 ## 备份恢复后的登录
 

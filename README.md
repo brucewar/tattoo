@@ -7,7 +7,7 @@
 为个人与 NAS 自托管准备的内容工作台。收集资料、AI 创作、编辑修订，再把确认后的文章存入微信公众号草稿。
 
 [![CI](https://github.com/brucewar/tattoo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/brucewar/tattoo/actions/workflows/ci.yml)
-[![版本](https://img.shields.io/badge/版本-0.1.0--rc.1-35634e)](docs/RELEASE-NOTES.md)
+[![版本](https://img.shields.io/badge/版本-0.1.0--rc.3-35634e)](docs/RELEASE-NOTES.md)
 [![Docker](https://img.shields.io/badge/GHCR-linux%2Famd64-2496ED?logo=docker&logoColor=white)](docs/DEPLOYMENT.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -48,13 +48,13 @@
 
 ## 快速部署
 
-本页适用于 **`0.1.0-rc.2` 候选版**，包含工作台改版和账户安全。发布状态与准确镜像 digest 见[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.2)，升级差异见[版本说明](docs/RELEASE-NOTES.md)。
+本页面向 **`0.1.0-rc.3` 修复候选版**，修复局域网 IP 与域名需要反复切换配置的问题，保留工作台改版和账户安全。发布状态与准确镜像 digest 见[对应标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.3)和[版本说明](docs/RELEASE-NOTES.md)。
 
 | 部署项     | 说明                                                                  |
 | ---------- | --------------------------------------------------------------------- |
 | 容器环境   | Docker Engine + Docker Compose v2，支持 Linux 容器及 `--wait` 参数    |
 | 支持平台   | **`linux/amd64`（x86-64）**；当前没有 ARM 镜像                        |
-| 应用镜像   | `ghcr.io/brucewar/tattoo:0.1.0-rc.2`                                  |
+| 应用镜像   | `ghcr.io/brucewar/tattoo:0.1.0-rc.3`                                  |
 | 运行容器   | API、Worker、PostgreSQL 共 3 个；API 与 Worker 共用同一个 Tattoo 镜像 |
 | 访问与存储 | 默认端口 `8080`；数据库与图片分别使用持久卷                           |
 | 主机依赖   | 运行服务无需安装 Node.js、npm 或下载源码                              |
@@ -66,9 +66,9 @@
 ```bash
 mkdir tattoo
 cd tattoo
-curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.2/compose.yaml -o compose.yaml
-docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.2
-docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.2 node scripts/configure.mjs --output /config/.env
+curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.3/compose.yaml -o compose.yaml
+docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.3
+docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.3 node scripts/configure.mjs --output /config/.env
 ```
 
 生成器会创建随机管理员密码、数据库密码与加密主密钥，并拒绝覆盖已有 `.env`。
@@ -78,7 +78,7 @@ docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),targ
 用编辑器打开 `.env`，核对以下配置：
 
 ```dotenv
-# 改成浏览器实际访问的地址，例如 NAS 的局域网地址
+# 配置主要域名入口；只在局域网使用时，也可填 NAS 的实际地址
 APP_ORIGIN=http://192.168.1.20:8080
 WEB_PORT=8080
 
@@ -86,7 +86,9 @@ WEB_PORT=8080
 ADMIN_EMAIL=you@example.com
 ```
 
-将示例 IP 换成自己的地址；在 Docker 主机本机访问可保留 `http://localhost:8080`。请妥善保管 `.env`，并独立备份 `APP_ENCRYPTION_KEY`。升级时继续使用原密钥。
+将示例 IP 换成自己的地址；在 Docker 主机本机访问可保留 `http://localhost:8080`。有域名或反向代理时，将 `APP_ORIGIN` 填为主要入口，例如 `https://tattoo.example.com`。直接使用 NAS 的私网 IP 登录无需逐个登记，也不必为切换 IP 与域名修改配置；需要第二个域名时再配置可选的 `APP_ADDITIONAL_ORIGINS`。不同主机地址各自登录，共用同一份文章和账号数据，详见[使用 IP、域名与反向代理](docs/ACCESS-ADDRESSES.md)。
+
+请妥善保管 `.env`，并独立备份 `APP_ENCRYPTION_KEY`。升级时继续使用原密钥。
 
 ### 3. 启动服务
 
@@ -96,7 +98,7 @@ docker compose pull
 docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 ```
 
-打开你设置的 `APP_ORIGIN`，用 `.env` 中的管理员邮箱和密码登录。完整步骤、反向代理、版本固定和升级说明见[部署指南](docs/DEPLOYMENT.md)。
+打开 `http://NAS局域网地址:8080` 或已配置并可达的域名入口，用 `.env` 中的管理员邮箱和密码登录。完整步骤、反向代理、版本固定和升级说明见[部署指南](docs/DEPLOYMENT.md)。
 
 ## 写出第一篇文章
 
@@ -111,7 +113,7 @@ docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 
 ## 使用前了解
 
-- **当前是候选版**：Docker 部署与本地模拟闭环已经验收；真实模型、Tavily 和目标微信公众号仍需在自己的环境验证。
+- **当前是候选版**：已发布版本的验证范围与本次修复的发布进度见版本说明；真实模型、Tavily 和目标微信公众号仍需在自己的环境验证。
 - **微信支持官方草稿接口**：投递成功后到公众号后台检查，正式发表由你完成。返回结果不确定时先核对，避免重复投递。
 - **知乎与小红书导出仍在计划中**；当前没有自动选题、周期生成、热点日报或多平台自动发表。
 - **个人实例优先**：一个管理员，使用 PostgreSQL 持久任务表与单 Worker。NAS 不限品牌，当前仅发布 `linux/amd64` 镜像。
@@ -120,15 +122,16 @@ docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 
 ## 文档与支持
 
-| 我想……                         | 从这里开始                                               |
-| ------------------------------ | -------------------------------------------------------- |
-| 在 NAS 或服务器安装            | [部署指南](docs/DEPLOYMENT.md)                           |
-| 完成第一篇主题文章             | [开始使用](docs/GETTING-STARTED.md)                      |
-| 接入文本、图片模型             | [模型与 AI 创作](docs/MODELS.md)                         |
-| 使用链接、RSS 和搜索资料       | [资料获取](docs/SOURCES.md)                              |
-| 升级、备份、恢复或迁移         | [运行维护](docs/OPERATIONS.md)                           |
-| 页面打不开、忘记密码、任务失败 | [常见问题](docs/FAQ.md)                                  |
-| 了解架构、开发和验收           | [文档首页](docs/README.md) · [贡献指南](CONTRIBUTING.md) |
+| 我想……                            | 从这里开始                                               |
+| --------------------------------- | -------------------------------------------------------- |
+| 在 NAS 或服务器安装               | [部署指南](docs/DEPLOYMENT.md)                           |
+| 同时使用局域网 IP、域名与反向代理 | [访问地址说明](docs/ACCESS-ADDRESSES.md)                 |
+| 完成第一篇主题文章                | [开始使用](docs/GETTING-STARTED.md)                      |
+| 接入文本、图片模型                | [模型与 AI 创作](docs/MODELS.md)                         |
+| 使用链接、RSS 和搜索资料          | [资料获取](docs/SOURCES.md)                              |
+| 升级、备份、恢复或迁移            | [运行维护](docs/OPERATIONS.md)                           |
+| 页面打不开、忘记密码、任务失败    | [常见问题](docs/FAQ.md)                                  |
+| 了解架构、开发和验收              | [文档首页](docs/README.md) · [贡献指南](CONTRIBUTING.md) |
 
 发现缺陷或希望增加功能，请[提交 Issue](https://github.com/brucewar/tattoo/issues/new/choose)。报告安全问题请使用[安全报告渠道](SECURITY.md)，不要公开凭证、配置文件或文章数据。
 
