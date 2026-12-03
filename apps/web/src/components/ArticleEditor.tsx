@@ -11,6 +11,7 @@ import { ArticleToolbar } from './article/Toolbar';
 import { ArticleMetadata } from './article/Metadata';
 import { ArticleRevisionActions } from './article/RevisionViews';
 import { PlatformExport } from './article/PlatformExport';
+import { ZhihuPublish } from './article/ZhihuPublish';
 import { ArticleLinkDialog } from './article/LinkDialog';
 import { ArticleDelivery } from './article/ArticleDelivery';
 import { ArticleGeneration } from './ai/ArticleGeneration';
@@ -45,6 +46,8 @@ export function ArticleEditor({
   const [revisionActive, setRevisionActive] = useState(false);
   const [deliveryActive, setDeliveryActive] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [zhihuOpen, setZhihuOpen] = useState(false);
+  const zhihuOpener = useRef<HTMLButtonElement | null>(null);
   const exportOpener = useRef<HTMLButtonElement | null>(null);
   const [aiDirty, setAiDirty] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(true);
@@ -55,7 +58,8 @@ export function ArticleEditor({
   const uploadHandler = useRef<(file: File, cover: boolean) => void>(() => undefined);
   const dirty = fingerprint(draft) !== baseline;
   const busy = saving || uploading;
-  const overlayActive = revisionActive || deliveryActive || linkOpen || exportOpen;
+  const platformOpen = exportOpen || zhihuOpen;
+  const overlayActive = revisionActive || deliveryActive || linkOpen || platformOpen;
   const editor = useEditor({
     extensions: [
       WritingKit.configure({
@@ -333,7 +337,7 @@ export function ArticleEditor({
           <ArticleRevisionActions
             article={article}
             dirty={dirty}
-            busy={busy || loading || deliveryActive || linkOpen || exportOpen}
+            busy={busy || loading || deliveryActive || linkOpen || platformOpen}
             onNotice={setNotice}
             onError={setError}
             onActivityChange={setRevisionActive}
@@ -343,15 +347,24 @@ export function ArticleEditor({
               exportOpener.current = event.currentTarget;
               setExportOpen(true);
             }}
-            disabled={!article || busy || loading || revisionActive || deliveryActive || linkOpen}
+            disabled={!article || busy || loading || overlayActive}
             title={article ? '选择平台并导出文案和配图' : '保存文章后即可导出'}
           >
             平台导出
           </Button>
+          <Button
+            disabled={!article || busy || loading || overlayActive}
+            onClick={(event) => {
+              zhihuOpener.current = event.currentTarget;
+              setZhihuOpen(true);
+            }}
+          >
+            发布到知乎
+          </Button>
           <ArticleDelivery
             article={article}
             dirty={dirty}
-            busy={busy || loading || revisionActive || linkOpen || exportOpen}
+            busy={busy || loading || revisionActive || linkOpen || platformOpen}
             remoteWritesEnabled={remoteWritesEnabled}
             onNotice={setNotice}
             onInspectRecords={onInspectRecords}
@@ -530,6 +543,15 @@ export function ArticleEditor({
         }}
       />
       <ArticleLinkDialog open={linkOpen} editor={editor} onClose={() => setLinkOpen(false)} />
+      {zhihuOpen && article && (
+        <ZhihuPublish
+          article={article}
+          dirty={dirty}
+          remoteWritesEnabled={remoteWritesEnabled}
+          opener={zhihuOpener}
+          onClose={() => setZhihuOpen(false)}
+        />
+      )}
       {exportOpen && article && (
         <PlatformExport
           article={article}

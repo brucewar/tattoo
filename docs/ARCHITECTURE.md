@@ -17,13 +17,18 @@ flowchart TB
     WK --> F
     WK --> S["资料获取<br/>RSS、Tavily 搜索、指定链接"]
     WK --> AI["AI 模型<br/>写作、改写、配图"]
-    WK --> P["平台适配层<br/>当前实现微信草稿适配器"]
+    WK --> P["平台适配层"]
     P --> WX["微信公众号<br/>固定测试与普通文章草稿"]
+    P --> ZA["知乎 OpenAPI<br/>上传正文图片、发表已确认文章"]
     W --> ZH["知乎、掘金文章素材包<br/>Markdown 和配图"]
     W --> XHS["小红书笔记素材包<br/>纯文本文案和配图"]
 ```
 
 平台导出沿用现有修订读取接口、登录会话和素材权限。浏览器在用户下载时生成 ZIP，用户解压后自行在平台投稿。外部服务的实际验证范围见各阶段验证记录。
+
+知乎直发沿用加密账号、不可变修订和 PostgreSQL 投递记录。预览从本地素材读取正文图片，确认绑定账号、凭证版本、修订和发布设置。Worker 在收到确认后调用知乎媒体和发表接口，将文章链接写入回执。恢复备份时，未完成的投递一律转入待核对。
+
+接口签名、文章结构及图片上传依据知乎公开的参考实现。[发布协议](https://github.com/zhihu/ZhihuSync/tree/420a19d305e67960ad1c4eaca651e5aca406f370/zhihu-publish/reference) · [媒体上传协议](https://github.com/zhihu/zhihu-mediacloud-uploader/blob/c136afd14f64a824e479168b467727fca424dc5d/mediacloud_uploader/api.py)
 
 原始架构图中的 Redis/BullMQ 已经明确调整为 PostgreSQL 持久任务表，详见 [架构决策](adr/0001-postgresql-task-queue.md)。新增采集或 AI 不自动触发迁移；确有需求且现有方案不适合时，再评估队列系统，不设迁移日期。
 

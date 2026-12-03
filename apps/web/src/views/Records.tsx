@@ -3,7 +3,7 @@ import { Tabs } from 'radix-ui';
 import type { AiGenerationSummary, SourceJob } from '@tattoo/contracts';
 import { Alert, Button, Empty, Pagination, Sheet, Spin } from '../components/ui';
 import { api, errorMessage } from '../api';
-import { date, StateTag, type Page, type DeliveryRecord } from '../ui';
+import { date, isZhihuDelivery, StateTag, type Page, type DeliveryRecord } from '../ui';
 import { DeliveryDetail } from '../components/DeliveryDetail';
 import {
   GenerationDetail,
@@ -16,7 +16,7 @@ import './workspace-tasks.css';
 
 type RecordTab = 'deliveries' | 'ai' | 'sources';
 const recordTypes = [
-  { id: 'deliveries', label: '微信投递', empty: '还没有投递记录', endpoint: '/deliveries' },
+  { id: 'deliveries', label: '平台投递', empty: '还没有投递记录', endpoint: '/deliveries' },
   { id: 'ai', label: 'AI 生成与验证', empty: '还没有生成或模型验证任务', endpoint: '/ai/jobs' },
   {
     id: 'sources',
@@ -162,7 +162,7 @@ export function Records({
             ) : (
               <div className="records-list">
                 <div className="list-column-heading record-columns" aria-hidden="true">
-                  <span>{tab === 'deliveries' ? '文章 / 公众号' : '任务 / 创建时间'}</span>
+                  <span>{tab === 'deliveries' ? '文章 / 平台账号' : '任务 / 创建时间'}</span>
                   <span>任务状态</span>
                   <span>操作</span>
                 </div>
@@ -180,11 +180,12 @@ export function Records({
                           {record.revision?.version ? ` · v${record.revision.version}` : ''}
                         </span>
                         <span className="secondary">
+                          {isZhihuDelivery(record) ? '知乎发表' : '微信草稿'} ·{' '}
                           {record.account?.name ?? '公众号测试'} · {date(record.createdAt)}
                         </span>
                       </div>
                       <div className="record-progress">
-                        <StateTag state={record.state} />
+                        <StateTag state={record.state} published={isZhihuDelivery(record)} />
                         <span className="secondary">{record.stage}</span>
                       </div>
                       <span className="record-open">查看详情</span>

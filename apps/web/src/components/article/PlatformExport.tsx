@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { Article, Revision, RevisionSummary } from '@tattoo/contracts';
+import type { Article, Revision } from '@tattoo/contracts';
 import { api, errorMessage } from '../../api';
-import type { Page } from '../../ui';
+import { SavedRevisionSelect } from './SavedRevisionSelect';
 import { Alert, Button, Input, Radio, Sheet } from '../ui';
 import { assetUrl } from './document';
 import { fields } from './model';
 import { planPlatformExport, type ExportPlatform } from './platform-export';
 import './platform-export.css';
 
-const pageSize = 20;
 const platforms: Record<ExportPlatform, { label: string; instructions: string }> = {
   xiaohongshu: {
     label: '小红书',
@@ -49,12 +48,6 @@ export function PlatformExport({
   const [historical, setHistorical] = useState<Revision | null>(null);
   const [revisionError, setRevisionError] = useState('');
   const [revisionAttempt, setRevisionAttempt] = useState(0);
-  const [history, setHistory] = useState<RevisionSummary[]>([saved]);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
-  const [historyError, setHistoryError] = useState('');
-  const [historyLoading, setHistoryLoading] = useState(true);
-  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [platform, setPlatform] = useState<ExportPlatform>('xiaohongshu');
   const [action, setAction] = useState<'copy' | 'download' | null>(null);
   const [notice, setNotice] = useState('');
@@ -62,34 +55,6 @@ export function PlatformExport({
   const operation = useRef<AbortController | null>(null);
   const revision =
     revisionId === saved.id ? saved : historical?.id === revisionId ? historical : null;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setHistoryLoading(true);
-    setHistoryError('');
-    api<Page<RevisionSummary>>(
-      `/articles/${article.id}/revisions?page=${page}&pageSize=${pageSize}`,
-      {
-        signal: controller.signal,
-      },
-    )
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setHistory((previous) => {
-          const rows = new Map(previous.map((item) => [item.id, item]));
-          for (const item of result.items) rows.set(item.id, item);
-          return [...rows.values()].sort((a, b) => b.version - a.version);
-        });
-        setHasMore(page * pageSize < result.total);
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setHistoryError(errorMessage(error));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setHistoryLoading(false);
-      });
-    return () => controller.abort();
-  }, [article.id, page, historyAttempt]);
 
   useEffect(() => {
     if (revisionId === saved.id) return;
@@ -221,49 +186,19 @@ export function PlatformExport({
           ))}
         </Radio.Group>
       </div>
-      <div className="form-field">
-        <label htmlFor="platform-export-revision">导出修订</label>
-        <select
-          id="platform-export-revision"
-          className="platform-export-select"
-          value={revisionId}
-          disabled={Boolean(action)}
-          onChange={(event) => {
-            setRevisionId(event.target.value);
-            setRevisionError('');
-            setHistorical(null);
-            clearFeedback();
-          }}
-        >
-          {history.map((item) => (
-            <option key={item.id} value={item.id}>
-              v{item.version} · {item.title}
-            </option>
-          ))}
-        </select>
-        {historyError ? (
-          <Alert
-            type="error"
-            message={historyError}
-            action={
-              <Button size="small" onClick={() => setHistoryAttempt((value) => value + 1)}>
-                重试读取历史
-              </Button>
-            }
-          />
-        ) : (
-          hasMore && (
-            <Button
-              type="text"
-              size="small"
-              disabled={historyLoading || Boolean(action)}
-              onClick={() => setPage((value) => value + 1)}
-            >
-              加载更早的修订
-            </Button>
-          )
-        )}
-      </div>
+      <SavedRevisionSelect
+        article={article}
+        id="platform-export-revision"
+        label="导出修订"
+        value={revisionId}
+        disabled={Boolean(action)}
+        onChange={(id) => {
+          setRevisionId(id);
+          setRevisionError('');
+          setHistorical(null);
+          clearFeedback();
+        }}
+      />
       {revisionError && (
         <Alert
           type="error"

@@ -267,6 +267,10 @@ P9 的实现与本机证据见 [验证记录](P9-VERIFICATION.md)。P10 的操�
 
 范围与可观察场景见 [OpenSpec 提案](../openspec/changes/simplify-source-workflows/proposal.md)、[设计](../openspec/changes/simplify-source-workflows/design.md)、[流程规格](../openspec/changes/simplify-source-workflows/specs/source-workflows/spec.md)、[页面职责修订](../openspec/changes/simplify-source-workflows/specs/workspace-focus/spec.md)及[实施清单](../openspec/changes/simplify-source-workflows/tasks.md)，实际检查见 [P17 验证记录](P17-VERIFICATION.md)。不新增后端、数据库迁移或依赖；本地改版、GHCR 发布与 NAS 部署分别记录。
 
+### 知乎文章直发
+
+自托管实例为获得知乎 OpenAPI 发布授权的创作者提供图文直发。验收覆盖账号密钥保护、选定修订预览、明确确认、图片上传、成功回执及异常时防止重复发表。真实账号的公开发表须由作者确认具体稿件。[操作步骤](GETTING-STARTED.md#8-发布到知乎自托管源码版)
+
 ## GitHub Pages 演示（2026-11-28）
 
 - [x] 复用工作台，增加独立静态演示构建、浏览器内文章与修订、固定 AI 示例及重置入口。

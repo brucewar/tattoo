@@ -12,7 +12,10 @@ export type DeliveryRecord = {
   error: string | null;
   resultSource?: string | null;
   createdAt: string;
-  account?: { id: string; name: string };
+  platform?: string;
+  action?: string;
+  platformResult?: { url?: string } | null;
+  account?: { id: string; name: string; platform?: string };
   revision?: { id?: string; articleId?: string; title: string; version?: number };
   events?: { actor: string; message: string; createdAt: string }[];
 };
@@ -33,9 +36,27 @@ export function date(value?: string) {
     : parsed.toLocaleString('zh-CN', { hour12: false });
 }
 
-export function StateTag({ state }: { state: DeliveryState }) {
+export function isZhihuDelivery(record: DeliveryRecord) {
+  return (
+    record.platform === 'zhihu' ||
+    record.action === 'publish_article' ||
+    record.account?.platform === 'zhihu'
+  );
+}
+
+export function StateTag({
+  state,
+  published = false,
+}: {
+  state: DeliveryState;
+  published?: boolean;
+}) {
   const status = stateLabels[state];
-  return <Tag color={status?.color}>{status?.text ?? state}</Tag>;
+  return (
+    <Tag color={status?.color}>
+      {state === 'SUCCEEDED' && published ? '已发表' : (status?.text ?? state)}
+    </Tag>
+  );
 }
 
 export function Capability({ title, value }: { title: string; value?: CapabilityCheck }) {

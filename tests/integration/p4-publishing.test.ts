@@ -12,10 +12,12 @@ import type {
   Delivery,
   DeliveryCheck,
   DocumentNode,
+  ZhihuAccount,
+  ZhihuPreview,
 } from '@tattoo/contracts';
 import { Client } from 'pg';
 import sharp from 'sharp';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../../apps/server/src/accounts/accounts.module';
 import { AssetsService } from '../../apps/server/src/assets/assets.module';
 import { loadConfig, type Config } from '../../apps/server/src/config';
@@ -24,6 +26,9 @@ import { WechatService } from '../../apps/server/src/platforms/wechat.module';
 import { renderDocument } from '../../apps/server/src/platforms/wechat/renderer';
 import { PublishingExecutor } from '../../apps/server/src/publishing/publishing.executor';
 import { PublishingService } from '../../apps/server/src/publishing/publishing.service';
+import { ZhihuPublishing } from '../../apps/server/src/publishing/zhihu.service';
+import { ZhihuProvider } from '../../apps/server/src/platforms/zhihu/provider';
+import { PlatformError } from '../../apps/server/src/platforms/platform-error';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl || !/test/i.test(new URL(databaseUrl).pathname))
@@ -658,5 +663,209 @@ describe('P4 普通文章投递 / 真实 PostgreSQL 与模拟微信', () => {
     );
     expect(await processNext()).toBe(false);
     expect(unknownPaths).toEqual([]);
+  }, 30000);
+});
+
+describe('知乎公开发布 / 真实 API 与 PostgreSQL，模拟知乎媒体云和发表接口', () => {
+  async function prepare() {
+    const appSecret = 'test-only-' + randomUUID();
+    const target = await data<ZhihuAccount>(
+      await request('/zhihu/accounts', 'POST', {
+        name: '知乎测试',
+        appKey: 'creator-' + randomUUID(),
+        appSecret,
+      }),
+    );
+    const saved = await article();
+    const input = {
+      revisionId: saved.revisionId,
+      accountId: target.id,
+      options: {
+        creationStatement: 'ai_creation',
+        commentPermission: 'nobody',
+        tableOfContentsEnabled: true,
+      },
+    };
+    const preview = await data<ZhihuPreview>(await request('/zhihu/preview', 'POST', input));
+    const requestBody = { ...input, confirmed: true, previewKey: preview.previewKey };
+    const provider = new ZhihuProvider(() => {
+      throw Error('测试禁止访问外部网络');
+    });
+    const url = 'https://pic1.zhimg.com/checked.png';
+    const upload = vi.spyOn(provider, 'uploadImage').mockResolvedValue({
+      url,
+      originalUrl: url,
+      height: 37,
+      width: 61,
+      mediaKey: 'only-for-test',
+      watermark: 'original',
+      watermarkUrl: '',
+    });
+    const publish = vi.spyOn(provider, 'publishArticle').mockResolvedValue({
+      remoteId: '34567',
+      url: 'https://zhuanlan.zhihu.com/p/34567',
+    });
+    const service = new ZhihuPublishing(database as Database, accounts, assets, provider, config);
+    const worker = new PublishingExecutor(
+      database as Database,
+      accounts,
+      assets,
+      platform,
+      config,
+      service,
+    );
+    const run = () => worker.processNext(async () => undefined);
+    return { input, requestBody, saved, preview, target, upload, publish, run, appSecret, url };
+  }
+
+  it('预览绑定账号、修订和声明，公开发表只调用一次，混用微信账号入口不能取得知乎密钥', async () => {
+    const t = await prepare();
+    const accountRow = await database.account.findUniqueOrThrow({ where: { id: t.target.id } });
+    expect(accountRow.secretEncrypted).not.toContain(t.appSecret);
+    expect(JSON.stringify(t.target)).not.toContain(t.appSecret);
+    const wxAccounts = await data<{ items: { id: string }[] }>(await request('/accounts'));
+    expect(wxAccounts.items.map((a) => a.id)).not.toContain(t.target.id);
+    expect((await request('/accounts/' + t.target.id + '/verify', 'POST', {})).status).toBe(404);
+    expect(
+      (await request('/accounts/' + t.target.id, 'PATCH', { name: '公众号改名' })).status,
+    ).toBe(404);
+    expect(
+      (
+        await request('/accounts/' + t.target.id + '/test-draft', 'POST', {
+          requestId: randomUUID(),
+          coverId: assetId,
+          confirmed: true,
+        })
+      ).status,
+    ).toBe(404);
+    expect(t.preview).toMatchObject({
+      canSubmit: true,
+      options: t.input.options,
+      coverExcluded: false,
+    });
+    expect(t.preview.html).toContain('/api/v1/assets/' + assetId);
+    expect(t.upload).not.toHaveBeenCalled();
+    expect(
+      (await request('/zhihu/publish', 'POST', { ...t.requestBody, confirmed: false })).status,
+    ).toBe(400);
+    expect(
+      (await request('/zhihu/publish', 'POST', { ...t.requestBody, options: {} })).status,
+    ).toBe(409);
+    expect((await request('/zhihu/publish', 'POST', t.requestBody, '')).status).toBe(401);
+    const [job, doubleClick] = await Promise.all(
+      [0, 1].map(async () =>
+        data<Delivery>(await request('/zhihu/publish', 'POST', t.requestBody)),
+      ),
+    );
+    expect(doubleClick!.id).toBe(job!.id);
+    expect(job).toMatchObject({
+      account: { platform: 'zhihu' },
+      state: 'QUEUED',
+      revisionId: t.saved.revisionId,
+      action: 'publish_article',
+    });
+    expect((await data<Delivery>(await request('/zhihu/publish', 'POST', t.requestBody))).id).toBe(
+      job.id,
+    );
+    expect(
+      (
+        await request('/zhihu/accounts/' + t.target.id, 'PATCH', {
+          appSecret: 'different-credential',
+        })
+      ).status,
+    ).toBe(409);
+    expect(await t.run()).toBe(true);
+    expect(t.upload).toHaveBeenCalledTimes(1);
+    expect(t.upload.mock.calls[0]![1]).toEqual(original);
+    expect(t.publish).toHaveBeenCalledTimes(1);
+    const payload = t.publish.mock.calls[0]![1];
+    expect(payload).toMatchObject({ title: t.saved.title, ...t.input.options });
+    expect(payload.html.split('src="' + t.url + '"')).toHaveLength(5); // Two repeated images, each with src and data-original-src.
+    expect(payload.html).not.toContain('/api/v1/assets');
+    const done = await data<Delivery>(await request('/deliveries/' + job.id));
+    expect(done).toMatchObject({
+      state: 'SUCCEEDED',
+      remoteId: '34567',
+      platformResult: { url: 'https://zhuanlan.zhihu.com/p/34567' },
+    });
+    expect(await t.run()).toBe(false);
+    expect(unknownPaths).toEqual([]);
+  }, 30000);
+
+  it('凭证轮换使旧预览失效；远端结果不明时重试和重复确认都不会再次发表', async () => {
+    const t = await prepare();
+    await data(
+      await request('/zhihu/accounts/' + t.target.id, 'PATCH', {
+        appSecret: 'new-test-only-secret',
+      }),
+    );
+    expect((await request('/zhihu/publish', 'POST', t.requestBody)).status).toBe(409);
+    const preview = await data<ZhihuPreview>(await request('/zhihu/preview', 'POST', t.input));
+    const confirmed = { ...t.requestBody, previewKey: preview.previewKey };
+    const job = await data<Delivery>(await request('/zhihu/publish', 'POST', confirmed));
+    t.publish.mockRejectedValueOnce(new PlatformError('UPSTREAM_LOST', '模拟回执丢失', true));
+    await t.run();
+    expect((await data<Delivery>(await request('/deliveries/' + job.id))).state).toBe('UNCERTAIN');
+    expect(
+      (await request('/deliveries/' + job.id + '/retry', 'POST', { confirmed: true })).status,
+    ).toBe(409);
+    expect((await data<Delivery>(await request('/zhihu/publish', 'POST', confirmed))).id).toBe(
+      job.id,
+    );
+    expect(
+      (await data<ZhihuPreview>(await request('/zhihu/preview', 'POST', t.input))).canSubmit,
+    ).toBe(false);
+    expect(await t.run()).toBe(false);
+    expect(t.publish).toHaveBeenCalledTimes(1);
+    const resolution = {
+      outcome: 'created',
+      workerStoppedConfirmed: true,
+      note: '已在知乎账号下核实发表结果',
+    };
+    expect(
+      (
+        await request('/deliveries/' + job.id + '/resolve', 'POST', {
+          ...resolution,
+          remoteId: 'https://untrusted.test/p/13',
+        })
+      ).status,
+    ).toBe(400);
+    const resolved = await data<Delivery>(
+      await request('/deliveries/' + job.id + '/resolve', 'POST', {
+        ...resolution,
+        remoteId: 'https://zhuanlan.zhihu.com/p/13',
+      }),
+    );
+    expect(resolved).toMatchObject({
+      state: 'SUCCEEDED',
+      platformResult: { url: 'https://zhuanlan.zhihu.com/p/13' },
+    });
+  }, 30000);
+
+  it('明确失败后旧请求只返回原任务，新的已审核预览可以发起第二次尝试', async () => {
+    const t = await prepare();
+    const job = await data<Delivery>(await request('/zhihu/publish', 'POST', t.requestBody));
+    t.publish.mockRejectedValueOnce(new PlatformError('NO_PERMISSION', '未取得发布资格', false));
+    await t.run();
+    expect(
+      (await data<Delivery>(await request('/zhihu/publish', 'POST', t.requestBody))).state,
+    ).toBe('FAILED');
+    expect(await t.run()).toBe(false);
+    const preview = await data<ZhihuPreview>(await request('/zhihu/preview', 'POST', t.input));
+    expect(preview.canSubmit).toBe(true);
+    expect(preview.previewKey).not.toBe(t.preview.previewKey);
+    expect(
+      (
+        await data<Delivery>(
+          await request('/zhihu/publish', 'POST', {
+            ...t.requestBody,
+            previewKey: preview.previewKey,
+          }),
+        )
+      ).id,
+    ).toBe(job.id);
+    await t.run();
+    expect(t.publish).toHaveBeenCalledTimes(2);
+    expect((await data<Delivery>(await request('/deliveries/' + job.id))).state).toBe('SUCCEEDED');
   }, 30000);
 });

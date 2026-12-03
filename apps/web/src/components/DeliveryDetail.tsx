@@ -1,7 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Radio, Spin } from './ui';
 import { api, errorMessage, jsonRequest } from '../api';
-import { date, StateTag, type DeliveryRecord } from '../ui';
+import { date, isZhihuDelivery, StateTag, type DeliveryRecord } from '../ui';
+
+function zhihuArticleUrl(value?: string) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.origin === 'https://zhuanlan.zhihu.com' &&
+      !url.username &&
+      !url.password &&
+      /^\/p\/\d+\/?$/.test(url.pathname)
+      ? url.origin + url.pathname
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 function useDelivery(id: string | null) {
   const [delivery, setDelivery] = useState<DeliveryRecord | null>(null);
@@ -44,9 +59,11 @@ function useDelivery(id: string | null) {
 export function DeliveryDetail({
   id,
   remoteWritesEnabled,
+  onReviewZhihu,
 }: {
   id: string;
   remoteWritesEnabled: boolean;
+  onReviewZhihu?: () => void;
 }) {
   const { delivery, error, refresh } = useDelivery(id);
   const [pending, setPending] = useState(false);
@@ -95,10 +112,13 @@ export function DeliveryDetail({
         <p>{error || '正在读取投递记录…'}</p>
       </div>
     );
+  const zhihu = isZhihuDelivery(delivery);
+  const articleUrl =
+    zhihu && delivery.state === 'SUCCEEDED' ? zhihuArticleUrl(delivery.platformResult?.url) : null;
   return (
     <div className="delivery-detail">
       <div className="detail-status">
-        <StateTag state={delivery.state} />
+        <StateTag state={delivery.state} published={zhihu} />
         <span className="secondary">{date(delivery.createdAt)}</span>
       </div>
       <h3>{delivery.revision?.title ?? 'Tattoo 接口测试草稿'}</h3>
@@ -114,7 +134,7 @@ export function DeliveryDetail({
           showIcon
           message={delivery.error}
           description={
-            delivery.state === 'FAILED' && /\b4800[14]\b/.test(delivery.error)
+            !zhihu && delivery.state === 'FAILED' && /\b4800[14]\b/.test(delivery.error)
               ? '请在微信后台核对该账号的新增草稿权限；只读验证成功不代表可写入草稿。'
               : undefined
           }
@@ -129,15 +149,30 @@ export function DeliveryDetail({
           showIcon
           message={
             delivery.resultSource === 'manual'
-              ? '已由管理员人工确认创建'
-              : '微信接口已返回草稿创建成功'
+              ? zhihu
+                ? '已由管理员核对知乎发表结果'
+                : '已由管理员人工确认创建'
+              : zhihu
+                ? '知乎文章已发表'
+                : '微信接口已返回草稿创建成功'
           }
-          description="请到微信后台检查封面与正文。草稿和素材保留在所选公众号中，请按需管理。"
+          description={
+            zhihu
+              ? undefined
+              : '请到微信后台检查封面与正文。草稿和素材保留在所选公众号中，请按需管理。'
+          }
         />
+      )}
+      {articleUrl && (
+        <p>
+          <a href={articleUrl} target="_blank" rel="noopener noreferrer">
+            查看知乎文章
+          </a>
+        </p>
       )}
       {delivery.remoteId && (
         <div className="remote-id">
-          <span className="secondary">远程草稿 ID</span>
+          <span className="secondary">{zhihu ? '知乎文章标识' : '远程草稿 ID'}</span>
           <code>{delivery.remoteId}</code>
         </div>
       )}
@@ -148,14 +183,18 @@ export function DeliveryDetail({
         <div className="reconcile-panel">
           <h4>核对这次投递</h4>
           <p>
-            微信可能已经创建草稿，系统不会自动重投。请先停止旧 Worker，再到微信后台核对本次草稿。
+            {zhihu
+              ? '知乎可能已发表文章。请先停止旧 Worker，再到该知乎账号的创作中心核对标题和发表时间。'
+              : '微信可能已经创建草稿，系统不会自动重投。请先停止旧 Worker，再到微信后台核对本次草稿。'}
           </p>
           <p className="form-note">
             部署管理员停止命令：<code>docker compose stop worker</code>。正在运行的 Worker
             会阻止人工解除待核对状态。
           </p>
           <Checkbox checked={stopped} onChange={(event) => setStopped(event.target.checked)}>
-            我已确认旧 Worker 停止，并在微信后台核对了结果
+            {zhihu
+              ? '我已确认旧 Worker 停止，并在知乎创作中心核对了结果'
+              : '我已确认旧 Worker 停止，并在微信后台核对了结果'}
           </Checkbox>
           <form
             className="workspace-form"
@@ -166,7 +205,18 @@ export function DeliveryDetail({
                 setActionError('请至少填写 5 个字符说明核对依据');
                 return;
               }
-              void resolve(resolution);
+              if (zhihu && resolution.outcome === 'created') {
+                const link = zhihuArticleUrl(resolution.remoteId.trim());
+                if (!link) {
+                  setActionError(
+                    '请填写已核实的知乎文章链接，例如 https://zhuanlan.zhihu.com/p/123。',
+                  );
+                  return;
+                }
+                void resolve({ ...resolution, remoteId: link });
+                return;
+              }
+              void resolve({ ...resolution, remoteId: zhihu ? undefined : resolution.remoteId });
             }}
           >
             <div className="form-field">
@@ -179,8 +229,8 @@ export function DeliveryDetail({
                 disabled={pending}
                 onChange={(event) => setResolution({ ...resolution, outcome: event.target.value })}
               >
-                <Radio value="created">确认已创建</Radio>
-                <Radio value="not_created">确认未创建</Radio>
+                <Radio value="created">{zhihu ? '确认已发表' : '确认已创建'}</Radio>
+                <Radio value="not_created">{zhihu ? '确认未发表' : '确认未创建'}</Radio>
               </Radio.Group>
             </div>
             <div className="form-field">
@@ -194,27 +244,47 @@ export function DeliveryDetail({
                 onChange={(event) => setResolution({ ...resolution, note: event.target.value })}
                 rows={3}
                 maxLength={1000}
-                placeholder="例如：已检查此账号草稿箱，记录标题与创建时间。"
+                placeholder={
+                  zhihu
+                    ? '例如：检查了该账号创作中心的文章标题及发表时间。'
+                    : '例如：已检查此账号草稿箱，记录标题与创建时间。'
+                }
               />
             </div>
-            <div className="form-field">
-              <label htmlFor="reconcile-id">远程草稿 ID（可选）</label>
-              <Input
-                id="reconcile-id"
-                disabled={pending}
-                value={resolution.remoteId}
-                onChange={(event) => setResolution({ ...resolution, remoteId: event.target.value })}
-                maxLength={256}
-                placeholder="微信后台可取得时填写"
-              />
-            </div>
+            {(!zhihu || resolution.outcome === 'created') && (
+              <div className="form-field">
+                <label htmlFor="reconcile-id">
+                  {zhihu ? '已发表的知乎文章链接' : '远程草稿 ID（可选）'}
+                </label>
+                <Input
+                  id="reconcile-id"
+                  disabled={pending}
+                  value={resolution.remoteId}
+                  onChange={(event) =>
+                    setResolution({ ...resolution, remoteId: event.target.value })
+                  }
+                  maxLength={256}
+                  required={zhihu}
+                  type={zhihu ? 'url' : 'text'}
+                  placeholder={zhihu ? 'https://zhuanlan.zhihu.com/p/…' : '微信后台可取得时填写'}
+                />
+              </div>
+            )}
             <Button htmlType="submit" type="primary" loading={pending} disabled={!stopped}>
               记录核对结果
             </Button>
           </form>
         </div>
       )}
-      {delivery.state === 'FAILED' && (
+      {delivery.state === 'FAILED' && zhihu && (
+        <div className="retry-panel">
+          <p className="form-note">
+            请在「发布到知乎」核对这篇文章的修订、账号和发表设置，再确认提交。
+          </p>
+          {onReviewZhihu && <Button onClick={onReviewZhihu}>重新预览知乎文章</Button>}
+        </div>
+      )}
+      {delivery.state === 'FAILED' && !zhihu && (
         <div className="retry-panel">
           <Checkbox
             checked={retryConfirmed}

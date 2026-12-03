@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const platforms = ['wechat'] as const;
+export const platforms = ['wechat', 'zhihu'] as const;
 export type Platform = (typeof platforms)[number];
 export type Capability = 'supported' | 'unsupported' | 'unverified';
 export type DeliveryState = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'UNCERTAIN';
@@ -342,6 +342,8 @@ export type CapabilityCheck = {
 };
 export type Asset = { id: string; name: string; mime: string; size: number; url: string };
 export type Delivery = {
+  action?: string;
+  platformResult?: { url?: string; media_id?: string } | null;
   id: string;
   state: DeliveryState;
   revisionId: string;
@@ -358,3 +360,4 @@ export const initialDocument: DocumentNode = { type: 'doc', content: [{ type: 'p
 export * from './ai';
 export * from './sources';
 export * from './topics';
+export * from './zhihu';

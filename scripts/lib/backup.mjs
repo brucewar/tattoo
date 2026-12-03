@@ -516,7 +516,7 @@ export const restoredTasksSql = `
       ELSE GREATEST(COALESCE("totpLastStep",0), FLOOR(EXTRACT(EPOCH FROM clock_timestamp())/30)::integer) END;
   WITH affected AS (
     UPDATE "Delivery" SET state='UNCERTAIN', stage='备份恢复，投递结果待核对',
-      error='备份之后原实例可能已执行此任务，请先停止原实例 Worker 并核对微信后台',
+      error='备份之后原实例可能已执行此任务，请先停止原实例 Worker 并到对应平台核对结果',
       "executionId"=NULL, "heartbeatAt"=NULL, "completedAt"=CURRENT_TIMESTAMP, "updatedAt"=CURRENT_TIMESTAMP
     WHERE state IN ('QUEUED', 'RUNNING') RETURNING id
   ), attempts AS (

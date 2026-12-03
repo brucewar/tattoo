@@ -5,7 +5,7 @@ import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Client } from 'pg';
@@ -38,6 +38,7 @@ const children = [];
 const logs = new Map();
 const calls = { token: 0, count: 0, cover: 0, body: 0, draft: 0 };
 const draftPayloads = [];
+const zhihuArticles = [];
 let nextDraftMode = 'success';
 const unexpected = [];
 const executeFile = promisify(execFile);
@@ -237,7 +238,42 @@ try {
     outgoing.setHeader('Content-Type', 'application/json');
     if (await aiMock.handle(incoming, outgoing, pathname, body)) return;
     if (await sourcesMock.handle(incoming, outgoing, pathname, body)) return;
-    if (pathname === '/__tattoo_control' && incoming.method === 'POST') {
+    if (pathname === '/__zhihu/openapi/media/uploads' && incoming.method === 'POST') {
+      outgoing.end(
+        JSON.stringify({
+          upload_state: 'UPLOAD_SUCCESS',
+          session_key: 'e2e-image',
+          upload_media: { key: 'e2e-image' },
+          extra_params: {
+            width: 240,
+            height: 160,
+            url: { primary: 'https://pic1.zhimg.com/v2-e2e.png' },
+          },
+        }),
+      );
+    } else if (
+      pathname === '/__zhihu/openapi/media/images/e2e-image/watermark' &&
+      incoming.method === 'GET'
+    ) {
+      outgoing.end(JSON.stringify({ state: 'failed' }));
+    } else if (pathname === '/__zhihu/openapi/publish' && incoming.method === 'POST') {
+      const article = JSON.parse(body.toString('utf8'));
+      if (article.type !== 'article' || article.confirmed !== true || !article.content?.html) {
+        outgoing.statusCode = 422;
+        outgoing.end(JSON.stringify({ status: 422 }));
+        return;
+      }
+      const id = String(7500000000 + zhihuArticles.length + 1);
+      zhihuArticles.push({ id, ...article });
+      outgoing.end(
+        JSON.stringify({
+          status: 0,
+          data: { type: 'article', content_token: id, url: 'https://zhuanlan.zhihu.com/p/' + id },
+        }),
+      );
+    } else if (pathname === '/__zhihu_audit' && incoming.method === 'GET') {
+      outgoing.end(JSON.stringify(zhihuArticles));
+    } else if (pathname === '/__tattoo_control' && incoming.method === 'POST') {
       const input = JSON.parse(body.toString('utf8'));
       assert.ok(['success', 'disconnect', 'refused'].includes(input.nextDraft));
       nextDraftMode = input.nextDraft;
@@ -305,10 +341,19 @@ try {
     TATTOO_E2E_AI_CONTROL_URL: `http://127.0.0.1:${mockAddress.port}`,
     TATTOO_E2E_SOURCES_BASE_URL: `http://127.0.0.1:${mockAddress.port}`,
     TATTOO_E2E_SOURCES_CONTROL_URL: `http://127.0.0.1:${mockAddress.port}`,
+    TATTOO_E2E_ZHIHU_ORIGIN: `http://127.0.0.1:${mockAddress.port}`,
   };
   const api = start('API', [join(root, 'apps/server/dist/main.js')], env);
   await ready(`${apiOrigin}/api/v1/health/ready`, api);
-  start('Worker', [join(root, 'apps/server/dist/worker.js')], env);
+  start(
+    'Worker',
+    [
+      '--import',
+      pathToFileURL(join(root, 'tests/helpers/zhihu-e2e-transport.mjs')).href,
+      join(root, 'apps/server/dist/worker.js'),
+    ],
+    env,
+  );
   const vite = start(
     'Vite',
     [
@@ -324,7 +369,7 @@ try {
     join(root, 'apps/web'),
   );
   await ready(webOrigin, vite);
-  console.info('浏览器验证：独立 API、Worker、Vite、模拟微信、模型与资料接口已就绪');
+  console.info('浏览器验证：独立 API、Worker、Vite、模拟微信、知乎、模型与资料接口已就绪');
   const playwright = start(
     'Playwright',
     [join(root, 'node_modules/@playwright/test/cli.js'), 'test', ...process.argv.slice(2)],
@@ -333,17 +378,21 @@ try {
     true,
   );
   await wait(playwright);
-  assert.ok(calls.token >= 1);
-  assert.ok(calls.count >= 1);
-  assert.ok(calls.cover >= 1);
-  assert.ok(calls.draft >= 1);
-  assert.equal(
-    draftPayloads.filter((payload) => payload.articles?.[0]?.title === 'Tattoo 接入测试').length,
-    1,
-  );
   assert.deepEqual(unexpected, []);
-  assert.ok(aiMock.calls.text >= 1);
-  assert.ok(aiMock.calls.image >= 1);
+  // A filtered suite only exercises the providers used by the selected tests.
+  if (process.argv.length === 2) {
+    assert.ok(calls.token >= 1);
+    assert.ok(calls.count >= 1);
+    assert.ok(calls.cover >= 1);
+    assert.ok(calls.draft >= 1);
+    assert.equal(
+      draftPayloads.filter((payload) => payload.articles?.[0]?.title === 'Tattoo 接入测试').length,
+      1,
+    );
+    assert.ok(aiMock.calls.text >= 1);
+    assert.ok(aiMock.calls.image >= 1);
+    assert.ok(zhihuArticles.length >= 1);
+  }
 } catch (error) {
   failed = true;
   primaryError = error;
@@ -385,6 +434,4 @@ if (failed) {
   throw primaryError;
 }
 if (cleanupErrors.length) throw new AggregateError(cleanupErrors, '浏览器验证后的资源清理失败');
-console.info(
-  'PASS: 账号、文章编辑及投递浏览器验证完成，固定测试草稿仅创建一次，没有发表或群发调用',
-);
+console.info('PASS: 浏览器验证完成，平台请求由本地模拟服务处理。');

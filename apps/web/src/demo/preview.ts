@@ -8,7 +8,10 @@ const escape = (text: string) =>
   );
 
 // A deliberately local preview. No user-controlled HTML or external image URLs.
-export function renderDemoDocument(document: DocumentNode): string {
+export function renderDemoDocument(
+  document: DocumentNode,
+  imageUrl?: (id: string) => string | null,
+): string {
   documentSchema.parse(document);
   const render = (node: DocumentNode): string => {
     const children = (node.content ?? []).map(render).join('');
@@ -47,8 +50,12 @@ export function renderDemoDocument(document: DocumentNode): string {
         return '<hr>';
       case 'hardBreak':
         return '<br>';
-      case 'image':
+      case 'image': {
+        const src = imageUrl?.(String(node.attrs?.assetId));
+        if (src)
+          return `<img src="${escape(src)}" alt="${escape(String(node.attrs?.alt ?? '配图'))}" style="max-width:100%;height:auto"/>`;
         return `<p>[演示图片：${escape(String(node.attrs?.alt ?? '图片'))}，请在编辑器中查看]</p>`;
+      }
       default:
         return '';
     }

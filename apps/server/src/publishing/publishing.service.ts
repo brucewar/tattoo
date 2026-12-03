@@ -178,7 +178,10 @@ export class PublishingService {
       return this.get(previous.id);
     }
     if (
-      !(await this.database.account.findUnique({ where: { id: accountId }, select: { id: true } }))
+      !(await this.database.account.findFirst({
+        where: { id: accountId, platform: 'wechat' },
+        select: { id: true },
+      }))
     )
       throw new NotFoundException('公众号账号不存在');
     await this.assets.coverBuffer(input.coverId);
@@ -284,6 +287,12 @@ export class PublishingService {
   async retry(id: string, body: unknown, actor: string) {
     this.requireWrites();
     parse(retryInput, body);
+    const task = await this.database.delivery.findUnique({
+      where: { id },
+      select: { platform: true },
+    });
+    if (task?.platform === 'zhihu')
+      throw new ConflictException('请在文章中重新预览并确认知乎发布。');
     await this.database.$transaction(async (transaction) => {
       const changed = await transaction.delivery.updateMany({
         where: { id, state: 'FAILED' },
@@ -326,36 +335,54 @@ export class PublishingService {
         });
       const record = await this.database.delivery.findUnique({
         where: { id },
-        select: { accountId: true },
+        select: { accountId: true, platform: true },
       });
       if (!record) throw new NotFoundException('投递记录不存在');
-      await this.accounts.withLockedAccount(record.accountId, async (_account, guard) => {
-        guard.assertActive();
-        await this.database.$transaction(async (transaction) => {
-          const changed = await transaction.delivery.updateMany({
-            where: { id, state: 'UNCERTAIN' },
-            data: {
-              state: input.outcome === 'created' ? 'SUCCEEDED' : 'FAILED',
-              resultSource: 'manual',
-              remoteId: input.outcome === 'created' ? (input.remoteId ?? null) : null,
-              stage:
-                input.outcome === 'created' ? '已存草稿（人工确认）' : '人工确认未创建，可显式重试',
-              error: null,
-              executionId: null,
-              completedAt: new Date(),
-            },
+      let articleUrl: string | undefined;
+      if (record.platform === 'zhihu' && input.outcome === 'created') {
+        const match = /^https:\/\/zhuanlan\.zhihu\.com\/p\/(\d+)\/?$/.exec(input.remoteId ?? '');
+        if (!match) throw new BadRequestException('请输入在知乎核对的完整文章链接');
+        articleUrl = 'https://zhuanlan.zhihu.com/p/' + match[1];
+      }
+      await this.accounts.withLockedAccount(
+        record.accountId,
+        async (_account, guard) => {
+          guard.assertActive();
+          await this.database.$transaction(async (transaction) => {
+            const changed = await transaction.delivery.updateMany({
+              where: { id, state: 'UNCERTAIN' },
+              data: {
+                state: input.outcome === 'created' ? 'SUCCEEDED' : 'FAILED',
+                resultSource: 'manual',
+                remoteId:
+                  input.outcome === 'created'
+                    ? (articleUrl?.split('/').pop() ?? input.remoteId ?? null)
+                    : null,
+                ...(articleUrl ? { platformResult: { url: articleUrl } } : {}),
+                stage:
+                  input.outcome === 'created'
+                    ? record.platform === 'zhihu'
+                      ? '已发布到知乎（人工确认）'
+                      : '已存草稿（人工确认）'
+                    : '人工确认未创建，可显式重试',
+                error: null,
+                executionId: null,
+                completedAt: new Date(),
+              },
+            });
+            if (changed.count !== 1)
+              throw new ConflictException('记录已变化，只有结果待核对的任务可人工确认');
+            await transaction.deliveryEvent.create({
+              data: {
+                deliveryId: id,
+                actor,
+                message: `用户确认旧 Worker 已停止；${input.outcome === 'created' ? '确认已创建' : '确认未创建'}；核对说明：${input.note}`,
+              },
+            });
           });
-          if (changed.count !== 1)
-            throw new ConflictException('记录已变化，只有结果待核对的任务可人工确认');
-          await transaction.deliveryEvent.create({
-            data: {
-              deliveryId: id,
-              actor,
-              message: `用户确认旧 Worker 已停止；${input.outcome === 'created' ? '确认已创建' : '确认未创建'}；核对说明：${input.note}`,
-            },
-          });
-        });
-      });
+        },
+        record.platform,
+      );
     } finally {
       await lock.end();
     }

@@ -686,6 +686,16 @@
   color-scheme: light;
   background: #fff;
 }
+.preview-paper.zhihu-preview {
+  max-width: 100%;
+  margin: 20px 0;
+}
+.zhihu-preview > h2 {
+  margin-bottom: 4px;
+}
+.zhihu-preview iframe {
+  height: clamp(240px, 45dvh, 520px);
+}
 .article-workspace.is-focused .article-heading > div > .secondary {
   display: none;
 }

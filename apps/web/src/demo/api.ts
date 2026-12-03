@@ -2,6 +2,7 @@ import {
   articleInput,
   aiGenerationInput,
   topicCreationInput,
+  zhihuOptionsSchema,
   type Article,
   type ArticleInput,
   type Revision,
@@ -11,14 +12,21 @@ import {
   type TopicCreationTask,
   type Asset,
   type Source,
+  type ZhihuPreview,
 } from '@tattoo/contracts';
 import { ApiError } from '../api';
 import { fields, fingerprint } from '../components/article/model';
 import { renderDemoDocument } from './preview';
-import { assetPrefix, coverId, coverUrl } from './assets';
+import { assetPrefix, coverId, coverUrl, demoAssetUrl } from './assets';
 
 const stateKey = 'tattoo:demo:v1';
 const createdAt = '2026-11-28T00:00:00.000Z';
+const zhihuAccount = {
+  id: '00000000-0000-4000-8000-000000000041',
+  name: 'Tattoo 演示知乎账号',
+  appKey: 'demo-creator',
+  credentialVersion: 1,
+};
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 type State = {
   articles: Article[];
@@ -223,6 +231,7 @@ export function createDemoApi(storage: StorageAccess) {
       if (route === '/auth/security')
         return { totpEnabled: false, recoveryCodesRemaining: 0, otherSessionsCount: 0 };
       if (route === '/articles') return page(state.articles);
+      if (route === '/zhihu/accounts') return [{ ...zhihuAccount }];
       if (route === '/ai/models') return structuredClone(models);
       if (route === '/ai/jobs') return page(state.jobs);
       if (route === '/ai/topics') return page(state.topics);
@@ -333,6 +342,39 @@ export function createDemoApi(storage: StorageAccess) {
       const article = saveArticle(parsed.data, previous);
       persist(storage, state);
       return article;
+    }
+    if (method === 'POST' && route === '/zhihu/preview') {
+      const {
+        accountId,
+        revisionId,
+        options: settings,
+      } = bodyOf(options) as {
+        accountId?: string;
+        revisionId?: string;
+        options?: unknown;
+      };
+      if (accountId !== zhihuAccount.id) return notFound();
+      const revision = state.revisions.find((item) => item.id === revisionId) ?? notFound();
+      const parsed = zhihuOptionsSchema.safeParse(settings ?? {});
+      if (!parsed.success) throw new ApiError('请检查知乎文章设置。', 400, 'DEMO_INVALID_INPUT');
+      const bodyAssets = new Set<string>();
+      const html = renderDemoDocument(revision.document, (id) => {
+        bodyAssets.add(id);
+        return demoAssetUrl(id, storage);
+      });
+      return {
+        revisionId: revision.id,
+        version: revision.version,
+        title: revision.title,
+        account: { ...zhihuAccount },
+        html,
+        options: parsed.data,
+        coverExcluded: Boolean(revision.coverId && !bodyAssets.has(revision.coverId)),
+        previewKey: `demo-${revision.id}`,
+        canSubmit: false,
+        problems: ['在线演示仅供预览。请在自托管实例配置获批的知乎账号后发表。'],
+        existingDelivery: null,
+      } satisfies ZhihuPreview;
     }
     const preview = /^\/articles\/([^/]+)\/preview$/.exec(route);
     if (method === 'POST' && preview) {

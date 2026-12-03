@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { Account as AccountRecord, Prisma } from '@prisma/client';
+import type { Account as AccountRecord, Platform, Prisma } from '@prisma/client';
 import type { Account, CapabilityCheck } from '@tattoo/contracts';
 import { accountInput } from '@tattoo/contracts';
 import { z } from 'zod';
@@ -84,10 +84,12 @@ export class AccountsService {
   async withLockedAccount<T>(
     id: string,
     operation: (account: AccountRecord, guard: AccountLockGuard) => Promise<T>,
+    platform: Platform = 'wechat',
   ): Promise<T> {
     return withAccountLock(this.config, id, async (guard) => {
       const account = await this.database.account.findUnique({ where: { id } });
-      if (!account) throw new NotFoundException('公众号账号不存在');
+      if (!account || account.platform !== platform)
+        throw new NotFoundException(platform === 'zhihu' ? '知乎账号不存在' : '公众号账号不存在');
       guard.assertActive();
       return operation(account, guard);
     });
@@ -97,11 +99,12 @@ export class AccountsService {
     const { page, pageSize } = parse(pageInput, input);
     const [items, total] = await this.database.$transaction([
       this.database.account.findMany({
+        where: { platform: 'wechat' },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
-      this.database.account.count(),
+      this.database.account.count({ where: { platform: 'wechat' } }),
     ]);
     return { items: items.map((item) => this.publicAccount(item)), total, page, pageSize };
   }

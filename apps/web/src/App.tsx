@@ -260,7 +260,7 @@ export function App() {
               <Alert
                 type="info"
                 showIcon
-                message="在线演示 · 修改仅保存在当前浏览器；AI 使用固定示例，微信投递、联网采集与凭证保存已关闭。请勿输入真实密钥或密码。"
+                message="在线演示 · 修改仅保存在当前浏览器。AI 使用固定示例，平台投递、联网采集与凭证保存已关闭。请勿输入真实密钥或密码。"
                 action={
                   <a
                     href="https://github.com/brucewar/tattoo#快速部署"

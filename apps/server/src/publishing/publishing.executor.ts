@@ -14,6 +14,8 @@ import {
   type PlatformDraftAdapter,
   type PlatformExecutionGuard,
 } from '../platforms/draft-adapter';
+import { ZHIHU_RENDER_VERSION } from '../platforms/zhihu/renderer';
+import { ZHIHU_ACTION, ZhihuPublishing } from './zhihu.service';
 import { MAX_TASK_MILLISECONDS, SAVE_DRAFT_ACTION } from './publishing.constants';
 
 class PreparationError extends Error {}
@@ -36,6 +38,7 @@ export class PublishingExecutor {
     private readonly assets: AssetsService,
     @Inject(PLATFORM_DRAFT_ADAPTER) private readonly platform: PlatformDraftAdapter,
     @Inject('APP_CONFIG') private readonly config: Config,
+    private readonly zhihu?: ZhihuPublishing,
   ) {}
 
   async recover() {
@@ -51,7 +54,11 @@ export class PublishingExecutor {
             stage,
             executionId: null,
             heartbeatAt: null,
-            error: uncertain ? '新增草稿可能已成功，请在微信后台核对，系统不会自动重复提交' : null,
+            error: uncertain
+              ? row.platform === 'zhihu'
+                ? '知乎文章可能已发表，请在知乎创作中心核对后处理'
+                : '新增草稿可能已成功，请在微信后台核对，系统不会自动重复提交'
+              : null,
             ...(uncertain ? { completedAt: new Date() } : {}),
           },
         });
@@ -159,7 +166,123 @@ export class PublishingExecutor {
           let knownRemoteId: string | null = null;
           let coverAssetId: string | null = null;
           let bodyAssetIds: string[] = [];
+          const markSubmission = async (label: string) => {
+            await this.database.$transaction(async (transaction) => {
+              const marker = await transaction.delivery.updateMany({
+                where: activeWhere,
+                data: {
+                  submissionStartedAt: new Date(),
+                  stage: label,
+                  heartbeatAt: new Date(),
+                },
+              });
+              if (!marker.count) throw new PreparationError('任务执行权已变化');
+              await transaction.deliveryAttempt.updateMany({
+                where: { id: executionId, state: 'RUNNING' },
+                data: { stage: label },
+              });
+              await transaction.deliveryEvent.create({
+                data: {
+                  deliveryId: queued.id,
+                  attemptId: executionId,
+                  actor: 'worker',
+                  message: label,
+                },
+              });
+            });
+            danger = true;
+            await assertExecution();
+          };
+          const finish = async (
+            result: { remoteId: string; platformResult: Prisma.InputJsonValue },
+            label: string,
+            message: string,
+          ) => {
+            knownRemoteId = result.remoteId;
+            await this.database.$transaction(async (transaction) => {
+              const changed = await transaction.delivery.updateMany({
+                where: activeWhere,
+                data: {
+                  state: 'SUCCEEDED',
+                  stage: label,
+                  remoteId: result.remoteId,
+                  platformResult: result.platformResult,
+                  resultSource: 'api',
+                  error: null,
+                  completedAt: new Date(),
+                  executionId: null,
+                },
+              });
+              if (!changed.count) return;
+              await transaction.deliveryAttempt.update({
+                where: { id: executionId },
+                data: { state: 'SUCCEEDED', stage: label, completedAt: new Date() },
+              });
+              if (queued.platform === 'wechat') {
+                const latest = await transaction.account.findUniqueOrThrow({
+                  where: { id: account.id },
+                });
+                await transaction.account.updateMany({
+                  where: { id: account.id, credentialVersion: account.credentialVersion },
+                  data: {
+                    capabilities: {
+                      ...(latest.capabilities as Prisma.JsonObject),
+                      saveDraft: {
+                        status: 'supported',
+                        source: 'api',
+                        verifiedAt: new Date().toISOString(),
+                      },
+                    },
+                  },
+                });
+              }
+              await transaction.deliveryEvent.create({
+                data: {
+                  deliveryId: queued.id,
+                  attemptId: executionId,
+                  actor: 'worker',
+                  message: message,
+                },
+              });
+            });
+          };
           try {
+            if (queued.platform === 'zhihu') {
+              if (
+                !this.zhihu ||
+                queued.action !== ZHIHU_ACTION ||
+                queued.renderVersion !== ZHIHU_RENDER_VERSION ||
+                !queued.artifact ||
+                Array.isArray(queued.artifact) ||
+                typeof queued.artifact !== 'object'
+              )
+                throw new PreparationError('知乎发布配置已变化，请重新预览并确认');
+              const revision = await this.database.revision.findFirstOrThrow({
+                where: { id: queued.revisionId, article: { isTest: false } },
+              });
+              await stage('准备知乎正文及配图', true);
+              const prepared = await this.zhihu.prepare(revision, account, queued.artifact, guard);
+              await assertExecution();
+              const persisted = await this.database.delivery.updateMany({
+                where: activeWhere,
+                data: {
+                  artifact: {
+                    ...queued.artifact,
+                    html: prepared.content.html,
+                    title: prepared.content.title,
+                  } as Prisma.InputJsonObject,
+                },
+              });
+              if (!persisted.count) throw new PreparationError('任务执行权已变化');
+              await markSubmission('正在公开发布知乎文章');
+              const result = await this.zhihu.publish(prepared, guard);
+              await finish(
+                { remoteId: result.remoteId, platformResult: { url: result.url } },
+                '已发布到知乎',
+                '知乎返回发布成功，文章链接已保存',
+              );
+              return true;
+            }
             if (queued.platform !== this.platform.platform || queued.action !== SAVE_DRAFT_ACTION)
               throw new PreparationError('当前执行器不支持此平台或动作');
             if (queued.renderVersion !== this.platform.renderVersion)
@@ -279,89 +402,21 @@ export class PublishingExecutor {
                 checked.problems.join('；') || '最终投递产物未通过平台检查',
               );
             await assertExecution();
-            await this.database.$transaction(async (transaction) => {
-              const marker = await transaction.delivery.updateMany({
-                where: activeWhere,
-                data: {
-                  submissionStartedAt: new Date(),
-                  stage: '正在新增微信草稿',
-                  heartbeatAt: new Date(),
-                },
-              });
-              if (!marker.count) throw new PreparationError('任务执行权已变化');
-              await transaction.deliveryAttempt.updateMany({
-                where: { id: executionId, state: 'RUNNING' },
-                data: { stage: '正在新增微信草稿' },
-              });
-              await transaction.deliveryEvent.create({
-                data: {
-                  deliveryId: queued.id,
-                  attemptId: executionId,
-                  actor: 'worker',
-                  message: '最终产物已固化，即将调用新增草稿接口',
-                },
-              });
-            });
-            danger = true;
-            await assertExecution();
+            await markSubmission('正在新增微信草稿');
             const result = await this.platform.createDraft(account, prepared.payload, guard);
-            knownRemoteId = result.remoteId;
-            await this.database.$transaction(async (transaction) => {
-              const changed = await transaction.delivery.updateMany({
-                where: activeWhere,
-                data: {
-                  state: 'SUCCEEDED',
-                  stage: '已存入微信草稿箱',
-                  remoteId: result.remoteId,
-                  platformResult: result.platformResult,
-                  resultSource: 'api',
-                  error: null,
-                  completedAt: new Date(),
-                  executionId: null,
-                },
-              });
-              if (!changed.count) return;
-              await transaction.deliveryAttempt.update({
-                where: { id: executionId },
-                data: { state: 'SUCCEEDED', stage: '已存入微信草稿箱', completedAt: new Date() },
-              });
-              const latest = await transaction.account.findUniqueOrThrow({
-                where: { id: account.id },
-              });
-              await transaction.account.updateMany({
-                where: { id: account.id, credentialVersion: account.credentialVersion },
-                data: {
-                  capabilities: {
-                    ...(latest.capabilities as Prisma.JsonObject),
-                    saveDraft: {
-                      status: 'supported',
-                      source: 'api',
-                      verifiedAt: new Date().toISOString(),
-                    },
-                  },
-                },
-              });
-              await transaction.deliveryEvent.create({
-                data: {
-                  deliveryId: queued.id,
-                  attemptId: executionId,
-                  actor: 'worker',
-                  message: '微信新增草稿接口返回成功，远程 ID 已保存',
-                },
-              });
-            });
+            await finish(result, '已存入微信草稿箱', '微信新增草稿接口返回成功，远程 ID 已保存');
           } catch (error) {
             const uncertain = danger && (!(error instanceof PlatformError) || error.uncertain);
             const message =
               Date.now() >= deadlineAt
                 ? uncertain
-                  ? '后台任务超过十分钟，远程提交结果待核对，请先核对微信后台'
+                  ? '后台任务超时，远程提交结果待核对，请先核对目标平台'
                   : '后台任务超过十分钟截止时间，本次执行失败'
                 : error instanceof PlatformError || error instanceof PreparationError
                   ? error.message
                   : danger
-                    ? '远程提交结果无法确定，请核对微信后台'
-                    : '准备草稿失败，请检查素材、数据库和 Worker 连接';
+                    ? '远程提交结果无法确定，请核对目标平台'
+                    : '准备投递失败，请检查素材、数据库和 Worker 连接';
             await this.database.$transaction(async (transaction) => {
               const changed = await transaction.delivery.updateMany({
                 where: activeWhere,
@@ -395,7 +450,12 @@ export class PublishingExecutor {
                 await transaction.remoteAsset.deleteMany({
                   where: { accountId: account.id, assetId: { in: bodyAssetIds }, kind: 'BODY' },
                 });
-              if (error instanceof PlatformError && danger && error.writePermissionDenied) {
+              if (
+                queued.platform === 'wechat' &&
+                error instanceof PlatformError &&
+                danger &&
+                error.writePermissionDenied
+              ) {
                 const current = await transaction.account.findUniqueOrThrow({
                   where: { id: account.id },
                 });
@@ -418,6 +478,7 @@ export class PublishingExecutor {
           }
           return true;
         },
+        queued.platform,
       );
     } catch (error) {
       if (error instanceof ConflictException) return false;

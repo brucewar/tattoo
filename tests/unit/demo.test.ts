@@ -50,6 +50,8 @@ describe('browser-only GitHub Pages demo', () => {
     for (const path of [
       '/ai/models/text',
       '/accounts',
+      '/zhihu/accounts',
+      '/zhihu/publish',
       '/sources/search-config',
       '/auth/password',
       '/deliveries',
@@ -63,6 +65,21 @@ describe('browser-only GitHub Pages demo', () => {
     expect([...values.values()].join('')).not.toContain('real-secret');
     expect(values.size).toBe(0);
     await expect(api('/unknown')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('可预览指定修订的知乎稿件，演示账号没有发布权限', async () => {
+    const { api, values } = setup();
+    const [account] = (await api('/zhihu/accounts')) as { id: string }[];
+    const { items } = (await api('/articles')) as { items: Article[] };
+    const revisionId = items[0]!.revisionId;
+    const input = request('POST', { accountId: account!.id, revisionId });
+    expect(await api('/zhihu/preview', input)).toMatchObject({
+      revisionId,
+      title: items[0]!.title,
+      canSubmit: false,
+      html: expect.stringContaining('从灵感到可回看的内容'),
+    });
+    expect(values.size).toBe(0);
   });
 
   it('creates one topic article for repeated request keys', async () => {

@@ -415,7 +415,7 @@ for (const viewport of [
       await next.click();
       await expect(page.locator('.records-list')).toContainText('history/21');
       for (const [name, text] of [
-        ['微信投递', '微信文章 21'],
+        ['平台投递', '微信文章 21'],
         ['AI 生成与验证', '测试文本模型 21'],
         ['资料采集与搜索', 'history/21'],
       ]) {
@@ -425,7 +425,7 @@ for (const viewport of [
           '第 2 / 2 页',
         );
       }
-      await page.getByRole('tab', { name: '微信投递', exact: true }).click();
+      await page.getByRole('tab', { name: '平台投递', exact: true }).click();
       await page.getByRole('button', { name: '上一页', exact: true }).click();
       const delivery = page.locator('.record-row').filter({ hasText: '微信文章 1 ·' }).first();
       await delivery.click();
