@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Input, Spin, Tooltip } from './ui';
 import { ArrowsInSimple, ArrowsOutSimple, SidebarSimple, FloppyDisk } from '@phosphor-icons/react';
 import { EditorContent, useEditor } from '@tiptap/react';
-import type { Article, ArticleInput, Asset, DocumentNode } from '@tattoo/contracts';
+import type { AiCapability, Article, ArticleInput, Asset, DocumentNode } from '@tattoo/contracts';
 import { articleInput, initialDocument } from '@tattoo/contracts';
 import { api, ApiError, errorMessage, jsonRequest } from '../api';
 import { blankArticle, fields, fingerprint } from './article/model';
@@ -31,7 +31,7 @@ export function ArticleEditor({
   onDirtyChange: (dirty: boolean) => void;
   remoteWritesEnabled: boolean;
   onInspectRecords: () => void;
-  onConfigureModels: () => void;
+  onConfigureModels: (capability: AiCapability) => void;
 }) {
   const [article, setArticle] = useState<Article | null>(null);
   const [draft, setDraft] = useState<ArticleInput>(blankArticle);
@@ -570,7 +570,7 @@ export function ArticleEditor({
         <DouyinVideo
           article={article}
           articleDirty={dirty}
-          onConfigureModels={onConfigureModels}
+          onConfigureModels={() => onConfigureModels('video')}
           opener={videoOpener}
           onDirtyChange={setVideoDirty}
           onClose={() => setVideoOpen(false)}

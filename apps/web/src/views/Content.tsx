@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Pagination, Spin } from '../components/ui';
 import { FileText, Plus, Sparkle, ArrowUpRight } from '@phosphor-icons/react';
-import type { ArticleSummary } from '@tattoo/contracts';
+import type { AiCapability, ArticleSummary } from '@tattoo/contracts';
 import { api, errorMessage } from '../api';
 import { date, type Page } from '../ui';
 import { ArticleEditor } from '../components/ArticleEditor';
@@ -16,7 +16,7 @@ export function Content({
   onDirtyChange: (dirty: boolean) => void;
   remoteWritesEnabled: boolean;
   onInspectRecords: () => void;
-  onConfigureModels: () => void;
+  onConfigureModels: (capability: AiCapability) => void;
 }) {
   const [selected, setSelected] = useState<string | null | undefined>(undefined);
   const [page, setPage] = useState(1);

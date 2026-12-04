@@ -58,9 +58,10 @@ test('直达链接自动打开样片，关闭后保留工作台和其他参数',
   await expect(dialog).toHaveCount(0);
 });
 
-test('演示展示方舟视频配置说明并保护凭证', async ({ page }) => {
-  await page.goto('./');
-  await page.getByRole('button', { name: '模型配置', exact: true }).click();
+test('演示可直达模型配置，方舟视频设置保护凭证', async ({ page }) => {
+  await page.goto('./?demo=models');
+  await expect(page.getByRole('heading', { name: '模型配置', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: '视频模型', exact: true }).click();
   const form = page.getByRole('region', { name: '视频模型', exact: true });
   await expect(form.getByLabel('服务地址')).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
   await expect(form.getByLabel('接口协议')).toHaveValue(/Seedance/);

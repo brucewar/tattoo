@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Input, InputNumber, Select, Spin, Tag } from '../components/ui';
+import { Tabs } from 'radix-ui';
+import {
+  ClockCounterClockwise,
+  FilmStrip,
+  ImageSquare,
+  ArrowsClockwise,
+  TextAa,
+} from '@phosphor-icons/react';
+import './models.css';
 import type {
   AiCapability,
   AiGenerationJob,
@@ -17,6 +26,16 @@ const modelTitles: Record<AiCapability, string> = {
   image: '图片模型',
   video: '视频模型',
 };
+
+const modelTypes = ['text', 'image', 'video'] as const;
+const modelIcons = { text: TextAa, image: ImageSquare, video: FilmStrip };
+
+function modelSetupState(capability: AiCapability, config: AiModelConfig | null, changed: boolean) {
+  if (changed) return '待保存';
+  if (!config) return '未配置';
+  if (capability === 'video' && !config.hasApiKey) return '缺少密钥';
+  return '已配置';
+}
 
 const validationStorageKey = (capability: AiCapability) =>
   `tattoo:ai:validation:${capability}:pending`;
@@ -254,11 +273,13 @@ function ModelEditor({
   }
   const validation = config?.lastValidation;
   const validationState = (job ?? validation)?.state;
+  const setup = modelSetupState(capability, config, changed);
+  const verified = setup === '已配置' && validation?.state === 'SUCCEEDED';
   return (
-    <section className="surface model-settings" aria-label={title}>
-      <div className="model-heading">
+    <section className="model-editor" aria-label={title}>
+      <header className="model-editor-heading">
         <div>
-          <h2>{title}</h2>
+          <h2>{config?.model || `连接${title}`}</h2>
           <p className="secondary">
             {video
               ? '使用火山方舟 Seedance 根据分镜描述生成动态画面。'
@@ -267,16 +288,10 @@ function ModelEditor({
                 : '用于文章生成、内容改写和视频分镜。'}
           </p>
         </div>
-        <Tag color={!changed && validation?.state === 'SUCCEEDED' ? 'success' : 'default'}>
-          {changed
-            ? '待保存'
-            : validation?.state === 'SUCCEEDED'
-              ? '生成验证通过'
-              : config
-                ? '已保存'
-                : '未配置'}
+        <Tag color={verified ? 'success' : setup === '缺少密钥' ? 'warning' : 'default'}>
+          {verified ? '生成验证通过' : setup === '已配置' ? '已保存' : setup}
         </Tag>
-      </div>
+      </header>
       {error && <Alert type="error" showIcon message={error} />}
       {notice && <Alert type="success" showIcon message={notice} />}
       <form
@@ -336,16 +351,10 @@ function ModelEditor({
               </p>
             )}
             <p id={fieldId('base-url-help')} className="form-note">
-              填写 API 基础地址（含版本前缀），例如{' '}
-              {video
-                ? arkBaseUrl
-                : anthropic
-                  ? 'https://api.anthropic.com/v1'
-                  : 'https://api.openai.com/v1'}
-              。 本机服务可使用 HTTP 环回地址。
+              填写含版本前缀的基础地址。本机服务可使用 HTTP 环回地址。
             </p>
             <p className="endpoint-preview" aria-live="polite">
-              请求路径{' '}
+              请求地址{' '}
               <code>{`${values.baseUrl.trim().replace(/\/+$/, '') || '基础地址'}${endpoint}`}</code>
             </p>
           </div>
@@ -422,27 +431,27 @@ function ModelEditor({
             <p id={fieldId('api-key-help')} className="form-note">
               {video
                 ? config?.hasApiKey
-                  ? '已保存视频模型密钥。留空可继续使用原密钥。'
+                  ? '密钥已保存，留空沿用。'
                   : '填写有权调用此模型的方舟 API Key，密钥由后端加密保存。'
                 : config?.hasApiKey
-                  ? '已保存密钥；留空保留现有密钥，或勾选下方选项明确清除。'
-                  : '由后端加密保存；无需密钥的本机服务可以留空。'}
+                  ? '密钥已保存，留空沿用。'
+                  : '密钥由后端加密保存。使用免密本机服务时可以留空。'}
             </p>
+            {config?.hasApiKey && !video && (
+              <Checkbox
+                checked={clearKey}
+                disabled={fieldsDisabled}
+                onChange={(event) =>
+                  change({
+                    clearApiKey: event.target.checked,
+                    ...(event.target.checked ? { apiKey: '' } : {}),
+                  })
+                }
+              >
+                清除已保存密钥（无密钥服务）
+              </Checkbox>
+            )}
           </div>
-          {config?.hasApiKey && !video && (
-            <Checkbox
-              checked={clearKey}
-              disabled={fieldsDisabled}
-              onChange={(event) =>
-                change({
-                  clearApiKey: event.target.checked,
-                  ...(event.target.checked ? { apiKey: '' } : {}),
-                })
-              }
-            >
-              清除已保存密钥（无密钥服务）
-            </Checkbox>
-          )}
           {image && (
             <>
               <div className="form-field">
@@ -479,7 +488,7 @@ function ModelEditor({
             </>
           )}
         </fieldset>
-        <div className="model-actions">
+        <div className="model-editor-actions">
           <Button
             htmlType="submit"
             type="primary"
@@ -501,7 +510,13 @@ function ModelEditor({
             </Button>
           )}
           {video && config && (
-            <Button danger disabled={fieldsDisabled} onClick={() => void removeVideoModel()}>
+            <Button
+              type="link"
+              danger
+              className="model-remove"
+              disabled={fieldsDisabled}
+              onClick={() => void removeVideoModel()}
+            >
               移除视频模型
             </Button>
           )}
@@ -509,8 +524,12 @@ function ModelEditor({
       </form>
       <p className="form-note">
         {video
-          ? '保存配置后，在文章的「制作抖音视频」面板生成动态镜头。每次向方舟提交新镜头都可能产生费用。'
-          : '验证会实际调用模型，可能产生服务费用。文本与图片需要分别验证，保存配置本身不代表生成成功。'}
+          ? isDemo
+            ? '演示版仅展示视频配置。请在自托管版中连接方舟并生成镜头。'
+            : '保存后可在文章的「制作抖音视频」中试生成一镜。方舟可能按镜头收费。'
+          : isDemo
+            ? '演示版使用示例配置和模拟验证结果。'
+            : '实际生成验证会调用当前模型，可能产生费用。'}
       </p>
       {unresolvedValidation && !pending && (
         <p className="form-note">
@@ -552,7 +571,9 @@ function ModelEditor({
 export function Models({
   onDirtyChange,
   onOpenRecords,
+  initialCapability = 'text',
 }: {
+  initialCapability?: AiCapability;
   onDirtyChange: (changed: boolean) => void;
   onOpenRecords?: (tab: 'ai', jobId?: string) => void;
 }) {
@@ -560,18 +581,18 @@ export function Models({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
-  const [hasChanges, setHasChanges] = useState(false);
-  const dirty = useRef({ text: false, image: false, video: false });
+  const [dirty, setDirty] = useState({ text: false, image: false, video: false });
+  const hasChanges = Object.values(dirty).some(Boolean);
   const reload = useCallback(() => setVersion((current) => current + 1), []);
   const markDirty = (capability: AiCapability, changed: boolean) => {
-    dirty.current[capability] = changed;
-    const next = Object.values(dirty.current).some(Boolean);
-    setHasChanges(next);
-    onDirtyChange(next);
+    setDirty((current) =>
+      current[capability] === changed ? current : { ...current, [capability]: changed },
+    );
   };
   useEffect(() => {
+    onDirtyChange(hasChanges);
+    if (!hasChanges) return;
     const warn = (event: BeforeUnloadEvent) => {
-      if (!Object.values(dirty.current).some(Boolean)) return;
       event.preventDefault();
       event.returnValue = '';
     };
@@ -580,7 +601,7 @@ export function Models({
       window.removeEventListener('beforeunload', warn);
       onDirtyChange(false);
     };
-  }, [onDirtyChange]);
+  }, [hasChanges, onDirtyChange]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -599,20 +620,25 @@ export function Models({
     return () => controller.abort();
   }, [version]);
   return (
-    <>
+    <div className="model-workspace">
       <div className="page-heading">
         <div>
           <h1>模型配置</h1>
-          <p className="secondary">分别配置文章写作、图片和动态视频使用的模型。</p>
         </div>
         <div className="heading-actions">
-          {onOpenRecords && <Button onClick={() => onOpenRecords('ai')}>查看生成与验证记录</Button>}
+          {onOpenRecords && (
+            <Button onClick={() => onOpenRecords('ai')} aria-label="查看生成与验证记录">
+              <ClockCounterClockwise aria-hidden="true" />
+              验证记录
+            </Button>
+          )}
           <Button
             onClick={reload}
             aria-label="刷新模型配置"
             loading={loading}
             disabled={hasChanges}
           >
+            <ArrowsClockwise aria-hidden="true" />
             刷新
           </Button>
         </div>
@@ -636,23 +662,51 @@ export function Models({
         </div>
       )}
       {models && (
-        <div className="model-grid">
-          {(['text', 'image', 'video'] as const).map((capability) => (
-            <ModelEditor
-              key={`${capability}-${models[capability]?.version ?? 0}`}
-              capability={capability}
-              config={models[capability]}
-              onSaved={(value) =>
-                setModels((current) => (current ? { ...current, [capability]: value } : current))
-              }
-              onDirty={(changed) => markDirty(capability, changed)}
-              onValidated={reload}
-              onInspect={onOpenRecords ? (id) => onOpenRecords('ai', id) : undefined}
-            />
+        <Tabs.Root defaultValue={initialCapability}>
+          <Tabs.List className="model-tabs" aria-label="模型类型">
+            {modelTypes.map((capability) => {
+              const Icon = modelIcons[capability];
+              const state = modelSetupState(capability, models[capability], dirty[capability]);
+              return (
+                <Tabs.Trigger
+                  key={capability}
+                  value={capability}
+                  className="model-tab"
+                  aria-label={modelTitles[capability]}
+                  aria-describedby={`model-tab-state-${capability}`}
+                >
+                  <span className="model-tab-title">
+                    <Icon aria-hidden="true" />
+                    {modelTitles[capability]}
+                  </span>
+                  <span
+                    id={`model-tab-state-${capability}`}
+                    className="model-tab-state"
+                    data-attention={state === '待保存' || state === '缺少密钥'}
+                  >
+                    {state}
+                  </span>
+                </Tabs.Trigger>
+              );
+            })}
+          </Tabs.List>
+          {modelTypes.map((capability) => (
+            <Tabs.Content key={capability} value={capability} className="model-pane" forceMount>
+              <ModelEditor
+                key={`${capability}-${models[capability]?.version ?? 0}`}
+                capability={capability}
+                config={models[capability]}
+                onSaved={(value) =>
+                  setModels((current) => (current ? { ...current, [capability]: value } : current))
+                }
+                onDirty={(changed) => markDirty(capability, changed)}
+                onValidated={reload}
+                onInspect={onOpenRecords ? (id) => onOpenRecords('ai', id) : undefined}
+              />
+            </Tabs.Content>
           ))}
-        </div>
+        </Tabs.Root>
       )}
-      <p className="page-footnote">验证详情与历史结果统一保存在“任务记录”中。</p>
-    </>
+    </div>
   );
 }

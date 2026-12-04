@@ -139,9 +139,21 @@ async function select(page: Page, control: Locator, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
-test('方舟视频模型独立保存和移除凭证，不向文本验证接口提交请求', async ({ page }) => {
+test('窄屏可切换三种模型，方舟凭证可独立保存和移除', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const fixture = await workspace(page);
+  await page.getByRole('button', { name: '打开导航', exact: true }).click();
   await page.getByRole('button', { name: '模型配置', exact: true }).click();
+  const tabs = page.getByRole('tablist');
+  await expect(tabs.getByRole('tab')).toHaveCount(3);
+  for (const name of ['文本模型', '图片模型', '视频模型']) {
+    const tab = tabs.getByRole('tab', { name, exact: true });
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    await tab.click();
+    await expect(page.getByRole('tabpanel')).toHaveCount(1);
+    await expect(page.getByRole('region', { name, exact: true })).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const video = page.getByRole('region', { name: '视频模型', exact: true });
   await expect(video.getByLabel('服务地址')).toHaveValue(
     'https://ark.cn-beijing.volces.com/api/v3',
@@ -165,7 +177,12 @@ test('方舟视频模型独立保存和移除凭证，不向文本验证接口�
   page.once('dialog', (dialog) => dialog.accept());
   await video.getByRole('button', { name: '移除视频模型' }).click();
   await expect(video.getByText('未配置', { exact: true })).toBeVisible();
-  expect(fixture.writes.map((item) => item.path)).toEqual(Array(3).fill('/ai/models/video'));
+  await video.getByLabel('模型 ID 或推理接入点 ID').fill('ep-without-key');
+  await video.getByRole('button', { name: '保存视频模型配置' }).click();
+  await expect(
+    tabs.getByRole('tab', { name: '视频模型', exact: true }),
+  ).toHaveAccessibleDescription('缺少密钥');
+  expect(fixture.writes.map((item) => item.path)).toEqual(Array(4).fill('/ai/models/video'));
   expect(fixture.unexpected).toEqual([]);
 });
 
@@ -184,6 +201,19 @@ test('模型协议和密钥表单保留未保存修改，保存后不回填密�
   await expect(key).toBeDisabled();
   await clear.uncheck();
   await key.fill('workspace-fake-replacement-key');
+  const textTab = page.getByRole('tab', { name: '文本模型', exact: true });
+  const imageTab = page.getByRole('tab', { name: '图片模型', exact: true });
+  await textTab.focus();
+  await textTab.press('ArrowRight');
+  await expect(imageTab).toBeFocused();
+  await expect(imageTab).toHaveAttribute('aria-selected', 'true');
+  await expect(text).toBeHidden();
+  await expect(page.getByRole('region', { name: '图片模型', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '刷新模型配置', exact: true })).toBeDisabled();
+  await imageTab.press('ArrowLeft');
+  await expect(textTab).toBeFocused();
+  await expect(key).toHaveValue('workspace-fake-replacement-key');
+  expect(fixture.writes).toHaveLength(0);
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('button', { name: '任务记录', exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型配置', exact: true })).toBeVisible();
@@ -205,12 +235,47 @@ test('模型协议和密钥表单保留未保存修改，保存后不回填密�
   expect(fixture.unexpected).toEqual([]);
 });
 
+test('切换标签后继续查询原验证任务，后台完成时保留当前表单', async ({ page }) => {
+  await workspace(page);
+  const jobId = '00000000-0000-4000-8000-000000000123';
+  let submissions = 0;
+  let finish = false;
+  await page.route('**/api/v1/ai/jobs', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    submissions++;
+    await route.fulfill({ json: { data: { id: jobId, state: 'QUEUED' } } });
+  });
+  await page.route('**/api/v1/ai/jobs/' + jobId, (route) =>
+    route.fulfill({ json: { data: { id: jobId, state: finish ? 'SUCCEEDED' : 'RUNNING' } } }),
+  );
+  await page.getByRole('button', { name: '模型配置', exact: true }).click();
+  await page.getByRole('button', { name: '验证文本模型', exact: true }).click();
+  const status = page.getByRole('region', { name: '文本模型验证状态', exact: true });
+  await expect(status).toContainText('验证中');
+  await page.getByRole('tab', { name: '图片模型', exact: true }).click();
+  const draft = page.getByRole('region', { name: '图片模型', exact: true }).getByLabel('模型名称');
+  await draft.fill('尚未保存的图片模型');
+  const finished = page.waitForResponse(
+    async (response) =>
+      response.url().endsWith('/' + jobId) && (await response.json()).data.state === 'SUCCEEDED',
+  );
+  finish = true;
+  await finished;
+  await expect(draft).toHaveValue('尚未保存的图片模型');
+  await page.getByRole('tab', { name: '文本模型', exact: true }).click();
+  await expect(status).toContainText('验证通过');
+  expect(submissions).toBe(1);
+});
+
 test('模型保留必填和 token 整数边界，图片配置保持独立', async ({ page }) => {
   const fixture = await workspace(page);
   await page.getByRole('button', { name: '模型配置', exact: true }).click();
   const text = page.getByRole('region', { name: '文本模型', exact: true });
+  await page.getByRole('tab', { name: '图片模型', exact: true }).click();
   const image = page.getByRole('region', { name: '图片模型', exact: true });
+  await expect(image).toBeVisible();
   await expect(image.getByLabel('接口协议', { exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: '文本模型', exact: true }).click();
   await select(page, text.getByLabel('接口协议', { exact: true }), 'Anthropic Messages');
   const tokens = text.getByLabel('最大输出 tokens', { exact: true });
   const save = text.getByRole('button', { name: '保存文本模型配置', exact: true });

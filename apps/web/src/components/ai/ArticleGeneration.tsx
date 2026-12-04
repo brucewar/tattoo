@@ -105,7 +105,7 @@ type GenerationProps = {
   onAdoptArticle: (result: Extract<AiGenerationResult, { type: 'article' }>) => void;
   onAdoptCover: (assetId: string) => void;
   onNotice: (text: string) => void;
-  onConfigureModels: () => void;
+  onConfigureModels: (capability: 'text' | 'image') => void;
 };
 
 export function ArticleGeneration({
@@ -671,7 +671,7 @@ function GenerationMode({
             showIcon
             message={image ? '尚未配置图片模型' : '尚未配置文本模型'}
             action={
-              <Button size="small" onClick={onConfigureModels}>
+              <Button size="small" onClick={() => onConfigureModels(image ? 'image' : 'text')}>
                 前往模型配置
               </Button>
             }

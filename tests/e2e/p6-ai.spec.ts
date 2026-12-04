@@ -56,6 +56,7 @@ async function configure(page: Page, verify = false) {
   await expect(page.getByRole('heading', { name: '模型配置', exact: true })).toBeVisible();
   for (const capability of ['text', 'image'] as const) {
     const label = capability === 'text' ? '文本模型' : '图片模型';
+    await page.getByRole('tab', { name: label, exact: true }).click();
     const region = page.getByRole('region', { name: label, exact: true });
     if (capability === 'text') {
       await region.getByLabel('接口协议', { exact: true }).focus();
@@ -156,6 +157,7 @@ test('Responses 与 Anthropic 协议可选择、刷新保留并实际生成文�
     ['anthropic-messages', 'Anthropic Messages'],
   ] as const) {
     await page.getByRole('button', { name: '模型配置', exact: true }).click();
+    await page.getByRole('tab', { name: '文本模型', exact: true }).click();
     const text = page.getByRole('region', { name: '文本模型', exact: true });
     await text.getByLabel('接口协议', { exact: true }).focus();
     await text.getByLabel('接口协议', { exact: true }).press('ArrowDown');

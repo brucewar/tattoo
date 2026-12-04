@@ -779,18 +779,7 @@ code {
   overflow-wrap: anywhere;
   font-size: 0.75rem !important;
 }
-.model-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-  align-items: start;
-}
-.model-settings {
-  min-width: 0;
-  padding: 28px;
-}
 .model-heading,
-.model-actions,
 .ai-job-heading {
   display: flex;
   align-items: flex-start;
@@ -807,10 +796,6 @@ code {
 }
 .model-heading [data-ui='badge'] {
   flex: 0 0 auto;
-}
-.model-actions {
-  justify-content: flex-start;
-  flex-wrap: wrap;
 }
 .model-validation {
   border-top: 1px solid var(--line);
@@ -909,15 +894,7 @@ code {
   font-size: 1.25rem;
   overflow-wrap: anywhere;
 }
-@media (max-width: 1050px) {
-  .model-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 760px) {
-  .model-settings {
-    padding: 22px 20px;
-  }
   .model-heading {
     flex-wrap: wrap;
   }
@@ -1878,11 +1855,9 @@ textarea:focus-visible {
 .record-title {
   font-size: 0.875rem;
 }
-.model-grid,
 .source-grid {
   gap: 20px;
 }
-.model-settings,
 .source-panel,
 .account-detail {
   padding: 22px;
@@ -1953,11 +1928,6 @@ textarea:focus-visible {
   border-top: 1px solid var(--line);
   margin-top: 16px;
 }
-@media (max-width: 1000px) {
-  .model-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 760px) {
   .app-shell {
     display: block;
@@ -2016,7 +1986,6 @@ textarea:focus-visible {
   .account-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .model-settings,
   .source-panel,
   .account-detail {
     padding: 18px;

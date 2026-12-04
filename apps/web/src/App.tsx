@@ -11,6 +11,7 @@ import {
   CaretRight,
   ShieldCheck,
 } from '@phosphor-icons/react';
+import type { AiCapability } from '@tattoo/contracts';
 import { ThemePicker } from './theme';
 import { api, ApiError, errorMessage } from './api';
 import { Brand, type User } from './ui';
@@ -43,7 +44,12 @@ export function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [bootError, setBootError] = useState('');
   const [expired, setExpired] = useState(false);
-  const [section, setSection] = useState<Section>('content');
+  const [section, setSection] = useState<Section>(() =>
+    isDemo && new URLSearchParams(window.location.search).get('demo') === 'models'
+      ? 'models'
+      : 'content',
+  );
+  const [modelCapability, setModelCapability] = useState<AiCapability>('text');
   const [contentDirty, setContentDirty] = useState(false);
   const [accountsDirty, setAccountsDirty] = useState(false);
   const [modelsDirty, setModelsDirty] = useState(false);
@@ -118,7 +124,7 @@ export function App() {
       setLoggingOut(false);
     }
   }
-  function navigate(next: Section) {
+  function navigate(next: Section, initialCapability: AiCapability = 'text') {
     if (next === section) {
       setMenuOpen(false);
       return true;
@@ -143,6 +149,7 @@ export function App() {
     setModelsDirty(false);
     setSourcesDirty(false);
     setSecurityDirty(false);
+    if (next === 'models') setModelCapability(initialCapability);
     setSection(next);
     setMenuOpen(false);
     if (next === 'sources') setSourceToCollect(undefined);
@@ -283,7 +290,7 @@ export function App() {
                 onDirtyChange={setContentDirty}
                 remoteWritesEnabled={Boolean(user.remoteWritesEnabled)}
                 onInspectRecords={() => openRecords()}
-                onConfigureModels={() => navigate('models')}
+                onConfigureModels={(capability) => navigate('models', capability)}
               />
             ) : section === 'accounts' ? (
               <Accounts
@@ -292,7 +299,11 @@ export function App() {
                 onInspectRecords={() => openRecords()}
               />
             ) : section === 'models' ? (
-              <Models onDirtyChange={setModelsDirty} onOpenRecords={openRecords} />
+              <Models
+                initialCapability={modelCapability}
+                onDirtyChange={setModelsDirty}
+                onOpenRecords={openRecords}
+              />
             ) : section === 'sources' ? (
               <Sources
                 onDirtyChange={setSourcesDirty}

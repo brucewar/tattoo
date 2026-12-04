@@ -65,7 +65,7 @@ export function TopicCreation({
   open: boolean;
   onClose: () => void;
   onOpenArticle: (id: string) => void;
-  onConfigureModels: () => void;
+  onConfigureModels: (capability: 'text' | 'image') => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [pending, setPending] = useState<PendingRequest | null>(readPending);
@@ -277,13 +277,7 @@ export function TopicCreation({
           showIcon
           message="请先配置文本模型和图片模型，两项齐全后才能开始主题创作。"
           action={
-            <Button
-              size="small"
-              onClick={() => {
-                onClose();
-                onConfigureModels();
-              }}
-            >
+            <Button size="small" onClick={() => onConfigureModels(models?.text ? 'image' : 'text')}>
               前往模型配置
             </Button>
           }

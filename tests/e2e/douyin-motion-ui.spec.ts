@@ -188,4 +188,12 @@ test('旧稿可补画面提示词，单镜轮询保留未保存的口播，整�
   await sheet.getByRole('button', { name: '生成 AI 动态视频', exact: true }).click();
   await expect(sheet.getByText('视频已加入制作队列…')).toBeVisible();
   expect(writes.at(-1)).toEqual({ path: base + '/render', body: { version: 4, mode: 'ai' } });
+  project.state = 'DRAFT';
+  project.videoModel = null;
+  await sheet.getByRole('button', { name: '前往模型配置' }).click();
+  await expect(page.getByRole('tab', { name: '视频模型', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('region', { name: '视频模型', exact: true })).toBeVisible();
 });
