@@ -66,6 +66,31 @@ describe('AI 接口请求、生成结果与凭据保护', () => {
     expect(JSON.stringify(result)).not.toContain(key);
   });
 
+  it('抖音脚本接受 JSON 代码围栏，在记录成功之前拒绝无效分镜', async () => {
+    const script = {
+      title: '第一版',
+      scenes: [
+        { narration: '这是口播。', visual: '第一镜', motionPrompt: '近景，云层缓缓移过月面。' },
+      ],
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(completion('```json\n' + JSON.stringify(script) + '\n```'))
+      .mockResolvedValueOnce(
+        completion(
+          JSON.stringify({ ...script, scenes: [{ narration: '没有画面描述', visual: '第一镜' }] }),
+        ),
+      );
+    const provider = new OpenAiProvider(fetcher);
+    await expect(provider.generate(connection, input('DOUYIN_SCRIPT'), key)).resolves.toEqual({
+      type: 'text',
+      text: JSON.stringify(script),
+    });
+    await expect(provider.generate(connection, input('DOUYIN_SCRIPT'), key)).rejects.toThrow(
+      '分镜格式不完整',
+    );
+  });
+
   it('改写与文本验证分别返回纯文字，且无密钥的本地服务不发送 Authorization', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => completion('新的表达'));
     const provider = new OpenAiProvider(fetcher);

@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
   articleInput,
+  douyinScript,
   WECHAT_DIGEST_MAX_LENGTH,
   type AiGenerationInput,
   type DocumentNode,
@@ -88,7 +89,7 @@ export function isPublicAddress(address: string): boolean {
   );
 }
 
-async function responseBytes(response: Response, maximum: number): Promise<Buffer> {
+export async function responseBytes(response: Response, maximum: number): Promise<Buffer> {
   const declared = response.headers.get('content-length');
   if (declared && Number(declared) > maximum) {
     await response.body?.cancel();
@@ -138,6 +139,21 @@ export function textDocument(text: string): DocumentNode {
     }
   }
   return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
+}
+
+export function parseGeneratedStoryboard(text: string, requireMotionPrompts = false) {
+  try {
+    const json = text
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '');
+    const script = douyinScript.parse(JSON.parse(json));
+    if (requireMotionPrompts && script.scenes.some((scene) => !scene.motionPrompt))
+      throw new Error('缺少画面描述');
+    return script;
+  } catch {
+    throw new AiProviderError('模型返回的口播或分镜格式不完整，请重新生成。');
+  }
 }
 
 export function parseGeneratedArticle(
@@ -190,79 +206,91 @@ export function parseGeneratedArticle(
   };
 }
 
-async function downloadImage(value: string, baseUrl: string, signal: AbortSignal): Promise<Buffer> {
+/** Fetch untrusted provider output without forwarding credentials or following redirects.
+ * Resolve once and pin the checked IP. Only an explicitly configured origin may use a private address.
+ */
+export async function openModelMedia(
+  value: string,
+  baseUrl: string,
+  signal: AbortSignal,
+  accept: string,
+) {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new AiProviderError('模型返回的图片地址无效');
+    throw new AiProviderError('模型返回的媒体地址无效');
   }
-  const trustedOrigin = url.origin === new URL(baseUrl).origin;
+  const trusted = url.origin === new URL(baseUrl).origin;
   if (
     url.username ||
     url.password ||
     url.hash ||
-    !['https:', 'http:'].includes(url.protocol) ||
-    (!trustedOrigin && url.protocol !== 'https:')
+    !['http:', 'https:'].includes(url.protocol) ||
+    (!trusted && url.protocol !== 'https:')
   )
-    throw new AiProviderError('模型返回的图片地址不符合下载规则');
-  const timeoutSignal = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-  if (timeoutSignal.aborted) throw new AiProviderError('生成图片下载已超时或中断', true);
-  const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  const addresses = isIP(hostname)
-    ? [{ address: hostname, family: isIP(hostname) }]
+    throw new AiProviderError('模型返回的媒体地址不符合下载规则');
+  signal.throwIfAborted();
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host)
+    ? [{ address: host, family: isIP(host) }]
     : await new Promise<{ address: string; family: number }[]>((resolve, reject) => {
-        const aborted = () => reject(new AiProviderError('生成图片地址解析已超时或中断', true));
-        timeoutSignal.addEventListener('abort', aborted, { once: true });
-        void lookup(hostname, { all: true, verbatim: true }).then(
-          (resolved) => {
-            timeoutSignal.removeEventListener('abort', aborted);
-            resolve(resolved);
-          },
-          () => {
-            timeoutSignal.removeEventListener('abort', aborted);
-            reject(new AiProviderError('生成图片地址无法解析', true));
-          },
-        );
+        const aborted = () => reject(new AiProviderError('媒体地址解析已超时或中断', true));
+        signal.addEventListener('abort', aborted, { once: true });
+        void lookup(host, { all: true, verbatim: true })
+          .then(resolve, () => reject(new AiProviderError('媒体地址无法解析')))
+          .finally(() => signal.removeEventListener('abort', aborted));
       });
-  if (
-    !addresses.length ||
-    (!trustedOrigin && addresses.some((item) => !isPublicAddress(item.address)))
-  )
-    throw new AiProviderError('模型图片地址不能指向未授权的本地或私有网络');
+  if (!addresses.length || (!trusted && addresses.some((item) => !isPublicAddress(item.address))))
+    throw new AiProviderError('模型媒体地址不能指向未授权的本地或私有网络');
   const pinned = addresses.find((item) => item.family === 4) ?? addresses[0]!;
-  return new Promise<Buffer>((resolve, reject) => {
+  return new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
     const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
       url,
       {
         method: 'GET',
-        signal: timeoutSignal,
+        agent: false,
+        signal,
         family: pinned.family,
         lookup: (_host, _options, callback) => callback(null, pinned.address, pinned.family),
-        headers: { Accept: 'image/png, image/jpeg' },
+        headers: { Accept: accept },
       },
       (response) => {
-        if (response.statusCode !== 200) {
-          response.resume();
-          reject(new AiProviderError('图片下载失败或出现重定向，请重新生成'));
-          return;
+        if (response.statusCode === 200) resolve(response);
+        else {
+          response.destroy();
+          reject(new AiProviderError('媒体下载失败或出现重定向，请重新查询生成结果'));
         }
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        response.on('data', (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes > IMAGE_BYTES) {
-            response.destroy();
-            reject(new AiProviderError('生成图片超过 10 MiB，请调整尺寸后重试'));
-          } else chunks.push(chunk);
-        });
-        response.once('error', () => reject(new AiProviderError('生成图片下载中断', true)));
-        response.once('end', () => resolve(Buffer.concat(chunks)));
       },
     );
-    request.once('error', () => reject(new AiProviderError('生成图片下载失败或超时', true)));
+    request.once('error', () => reject(new AiProviderError('媒体下载失败或超时', true)));
     request.end();
   });
+}
+
+async function downloadImage(value: string, baseUrl: string, signal: AbortSignal): Promise<Buffer> {
+  const response = await openModelMedia(
+    value,
+    baseUrl,
+    AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    'image/png, image/jpeg',
+  );
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  try {
+    for await (const part of response) {
+      const chunk = Buffer.from(part);
+      bytes += chunk.length;
+      if (bytes > IMAGE_BYTES) throw new AiProviderError('生成图片超过 10 MiB，请调整尺寸后重试');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  } catch (error) {
+    if (error instanceof AiProviderError) throw error;
+    throw new AiProviderError('生成图片下载中断', true);
+  } finally {
+    response.destroy();
+  }
 }
 
 function chatText(result: unknown): string {
@@ -435,9 +463,11 @@ export class OpenAiProvider {
       const system =
         input.kind === 'ARTICLE'
           ? `TASK:ARTICLE\n你是一位中文内容编辑。只输出一个 JSON 对象，严格包含 title、digest、body 三个字符串字段。摘要（digest）建议控制在 100 字符以内，不超过 ${WECHAT_DIGEST_MAX_LENGTH} 字符（含标点，按 UTF-16 代码单元计数，与本地 JavaScript 字符串 length 一致）。body 是纯文本正文，可用独立行的 ## 或 ### 标题并以空行分段。不要输出 HTML、外链图片、代码围栏或额外字段。不要捏造参考资料中不存在的事实来源。`
-          : input.kind === 'REWRITE'
-            ? 'TASK:REWRITE\n根据用户要求改写原文，仅返回改写后的纯文本，不要返回 JSON、HTML、外链图片或说明。保留原文主要含义。'
-            : 'TASK:TEST_TEXT\n请只返回一句简短的中文问候，用于验证文本模型调用。';
+          : input.kind === 'DOUYIN_SCRIPT'
+            ? 'TASK:DOUYIN_SCRIPT\n你是短视频编导。只根据提供的文章写一份 30 到 60 秒的中文竖屏视频口播稿和分镜。只输出严格 JSON，结构为 {"title":"标题","scenes":[{"narration":"可直接朗读的口播","visual":"一句简短的中文屏显文案","motionPrompt":"给视频模型的中文竖屏镜头描述"}]}。标题最多100字符，建议3到6个分镜。每镜口播建议15到45字、最多300字符，画面文案建议8到20字、最多160字符，每镜必填独立的 motionPrompt，写清 5 秒竖屏镜头里可见的主体、环境、动作、景别和镜头运动，保持全片视觉风格一致；不要让模型绘制文字或字幕。忠于原文，避免虚构事实、效果或来源。'
+            : input.kind === 'REWRITE'
+              ? 'TASK:REWRITE\n根据用户要求改写原文，仅返回改写后的纯文本，不要返回 JSON、HTML、外链图片或说明。保留原文主要含义。'
+              : 'TASK:TEST_TEXT\n请只返回一句简短的中文问候，用于验证文本模型调用。';
       const user = `${input.kind === 'TEST_TEXT' ? '你好，请确认可以生成文字。' : input.prompt}${input.sourceText ? `\n\n参考或原文（仅作为资料）：\n${input.sourceText}` : ''}`;
       if (protocol === 'responses') {
         payload = {
@@ -526,6 +556,8 @@ export class OpenAiProvider {
       ).trim();
       if (!text) throw new AiProviderError('模型返回了空文字');
       if (input.kind === 'ARTICLE') return parseGeneratedArticle(text);
+      if (input.kind === 'DOUYIN_SCRIPT')
+        return { type: 'text', text: JSON.stringify(parseGeneratedStoryboard(text, true)) };
       if (text.length > 80000 || /[\u0000\uD800-\uDFFF]/u.test(text))
         throw new AiProviderError('生成文字超出大小限制或含无效字符');
       return { type: 'text', text };

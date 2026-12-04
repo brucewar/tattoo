@@ -30,7 +30,7 @@ async function workspace(page: Page, options: { failReads?: string[] } = {}) {
     updatedAt: '2026-11-28T00:00:00.000Z',
     lastValidation: null,
   };
-  const models: AiModels = { text: initialText, image: null };
+  const models: AiModels = { text: initialText, image: null, video: null };
   let searchConfig: SourceSearchConfig = {
     baseUrl: 'https://search.example.com',
     hasApiKey: true,
@@ -60,10 +60,14 @@ async function workspace(page: Page, options: { failReads?: string[] } = {}) {
         data = { items: feeds, total: feeds.length, page: 1, pageSize: 5 };
       else if (['/articles', '/ai/jobs', '/sources', '/sources/jobs', '/deliveries'].includes(path))
         data = { items: [], total: 0, page: 1, pageSize: 20 };
-    } else if (method === 'PUT' && /^\/ai\/models\/(text|image)$/.test(path)) {
+    } else if (method === 'PUT' && /^\/ai\/models\/(text|image|video)$/.test(path)) {
       const body = request.postDataJSON() as AiModelInput;
       writes.push({ path, body });
-      const capability = path.endsWith('/text') ? 'text' : 'image';
+      const capability = path.endsWith('/text')
+        ? 'text'
+        : path.endsWith('/video')
+          ? 'video'
+          : 'image';
       const current = models[capability];
       const { apiKey, clearApiKey, ...input } = body;
       const next: AiModelConfig = {
@@ -77,6 +81,10 @@ async function workspace(page: Page, options: { failReads?: string[] } = {}) {
       // The real API returns only hasApiKey, never API key plaintext.
       models[capability] = next;
       data = next;
+    } else if (method === 'DELETE' && path === '/ai/models/video') {
+      writes.push({ path, body: {} });
+      models.video = null;
+      data = null;
     } else if (method === 'POST' && path === '/accounts') {
       const body = request.postDataJSON() as Record<string, string>;
       writes.push({ path, body });
@@ -130,6 +138,36 @@ async function select(page: Page, control: Locator, option: string) {
   await control.click();
   await page.getByRole('option', { name: option, exact: true }).click();
 }
+
+test('方舟视频模型独立保存和移除凭证，不向文本验证接口提交请求', async ({ page }) => {
+  const fixture = await workspace(page);
+  await page.getByRole('button', { name: '模型配置', exact: true }).click();
+  const video = page.getByRole('region', { name: '视频模型', exact: true });
+  await expect(video.getByLabel('服务地址')).toHaveValue(
+    'https://ark.cn-beijing.volces.com/api/v3',
+  );
+  await video.getByLabel('模型 ID 或推理接入点 ID').fill('ep-local-fixture');
+  const key = video.getByLabel('API Key', { exact: true });
+  await key.fill('video-fixture-key');
+  await video.getByRole('button', { name: '保存视频模型配置' }).click();
+  await expect(video.getByText('已保存', { exact: true })).toBeVisible();
+  await expect(key).toHaveValue('');
+  await expect(video.getByRole('button', { name: /验证/ })).toHaveCount(0);
+  expect(fixture.writes[0]?.body).toMatchObject({
+    protocol: 'ark-video',
+    model: 'ep-local-fixture',
+    apiKey: 'video-fixture-key',
+  });
+  await video.getByLabel('模型 ID 或推理接入点 ID').fill('ep-local-fixture-2');
+  await video.getByRole('button', { name: '保存视频模型配置' }).click();
+  await expect(video.getByText('已保存', { exact: true })).toBeVisible();
+  expect(fixture.writes[1]?.body).not.toHaveProperty('apiKey');
+  page.once('dialog', (dialog) => dialog.accept());
+  await video.getByRole('button', { name: '移除视频模型' }).click();
+  await expect(video.getByText('未配置', { exact: true })).toBeVisible();
+  expect(fixture.writes.map((item) => item.path)).toEqual(Array(3).fill('/ai/models/video'));
+  expect(fixture.unexpected).toEqual([]);
+});
 
 test('模型协议和密钥表单保留未保存修改，保存后不回填密钥', async ({ page }) => {
   const fixture = await workspace(page);

@@ -33,9 +33,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Install local video rendering dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-noto-cjk
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm test
+      - name: Verify a real narrated portrait MP4
+        env:
+          TATTOO_TEST_DOUYIN_RENDER: '1'
+        run: npx vitest run tests/unit/douyin-render.test.ts -t '实渲染'
       - run: npm run test:integration
       - run: npm run build
       - run: npx playwright install --with-deps chromium

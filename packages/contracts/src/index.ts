@@ -361,3 +361,4 @@ export * from './ai';
 export * from './sources';
 export * from './topics';
 export * from './zhihu';
+export * from './douyin';

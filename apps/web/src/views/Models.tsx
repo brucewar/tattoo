@@ -9,6 +9,14 @@ import type {
 } from '@tattoo/contracts';
 import { api, ApiError, errorMessage, jsonRequest, requestId } from '../api';
 import { generationPending, useGenerationJob } from '../components/ai/Generation';
+import { isDemo } from '../demo/mode';
+
+const arkBaseUrl = 'https://ark.cn-beijing.volces.com/api/v3';
+const modelTitles: Record<AiCapability, string> = {
+  text: '文本模型',
+  image: '图片模型',
+  video: '视频模型',
+};
 
 const validationStorageKey = (capability: AiCapability) =>
   `tattoo:ai:validation:${capability}:pending`;
@@ -46,16 +54,21 @@ function ModelEditor({
 }: {
   capability: AiCapability;
   config: AiModelConfig | null;
-  onSaved: (value: AiModelConfig) => void;
+  onSaved: (value: AiModelConfig | null) => void;
   onDirty: (changed: boolean) => void;
   onValidated: () => void;
   onInspect?: (id: string) => void;
 }) {
+  const video = capability === 'video';
+  const image = capability === 'image';
   const [values, setValues] = useState<ModelFormValues>({
-    protocol:
-      capability === 'image' ? 'images-generations' : (config?.protocol ?? 'chat-completions'),
+    protocol: video
+      ? 'ark-video'
+      : image
+        ? 'images-generations'
+        : (config?.protocol ?? 'chat-completions'),
     anthropicMaxTokens: config?.anthropicMaxTokens ?? 4096,
-    baseUrl: config?.baseUrl ?? '',
+    baseUrl: config?.baseUrl ?? (video ? arkBaseUrl : ''),
     model: config?.model ?? '',
     apiKey: '',
     clearApiKey: false,
@@ -68,7 +81,9 @@ function ModelEditor({
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModelField, string>>>({});
   const [notice, setNotice] = useState('');
-  const verificationRequest = useRef<string | null>(readValidationRequest(capability));
+  const verificationRequest = useRef<string | null>(
+    video ? null : readValidationRequest(capability),
+  );
   const [unresolvedValidation, setUnresolvedValidation] = useState(
     Boolean(verificationRequest.current),
   );
@@ -82,20 +97,22 @@ function ModelEditor({
   const lastCompleted = useRef<string | null>(null);
   const submitting = useRef(false);
   const { job, error: jobError, loading: jobLoading, refresh } = useGenerationJob(jobId);
-  const image = capability === 'image';
   const protocol = values.protocol;
-  const anthropic = !image && protocol === 'anthropic-messages';
-  const endpoint = image
-    ? '/images/generations'
-    : protocol === 'responses'
-      ? '/responses'
-      : anthropic
-        ? '/messages'
-        : '/chat/completions';
-  const title = image ? '图片模型' : '文本模型';
+  const anthropic = capability === 'text' && protocol === 'anthropic-messages';
+  const endpoint = video
+    ? '/contents/generations/tasks'
+    : image
+      ? '/images/generations'
+      : protocol === 'responses'
+        ? '/responses'
+        : anthropic
+          ? '/messages'
+          : '/chat/completions';
+  const title = modelTitles[capability];
   const checking = Boolean(job && generationPending(job));
   const waitingForJob = Boolean(jobId && !job);
-  const fieldsDisabled = pending || checking || waitingForJob || unresolvedValidation;
+  const fieldsDisabled =
+    pending || checking || waitingForJob || unresolvedValidation || (video && isDemo);
   const fieldId = (field: string) => `model-${capability}-${field}`;
   function change(patch: Partial<ModelFormValues>) {
     setValues((current) => ({ ...current, ...patch }));
@@ -149,7 +166,7 @@ function ModelEditor({
         method: 'PUT',
         ...jsonRequest({
           ...values,
-          protocol: image ? 'images-generations' : values.protocol,
+          protocol: values.protocol,
           anthropicMaxTokens:
             values.protocol === 'anthropic-messages' ? values.anthropicMaxTokens : 4096,
           apiKey: values.apiKey?.trim() || undefined,
@@ -158,7 +175,26 @@ function ModelEditor({
       onDirty(false);
       setChanged(false);
       onSaved(result);
-      setNotice('配置已保存。请执行实际生成验证，确认这项能力可用。');
+      setNotice(
+        video ? '视频模型配置已保存。' : '配置已保存。请执行实际生成验证，确认这项能力可用。',
+      );
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  }
+  async function removeVideoModel() {
+    if (!video || !config || submitting.current || fieldsDisabled) return;
+    if (!window.confirm('移除视频模型及其已保存的 API Key？后续生成动态镜头需要重新配置。')) return;
+    submitting.current = true;
+    setPending(true);
+    setError('');
+    try {
+      await api<null>('/ai/models/video', { method: 'DELETE' });
+      onDirty(false);
+      onSaved(null);
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -167,7 +203,8 @@ function ModelEditor({
     }
   }
   async function verify() {
-    if (!config || changed || pending || submitting.current || checking || waitingForJob) return;
+    if (video || !config || changed || pending || submitting.current || checking || waitingForJob)
+      return;
     const requestKey = verificationRequest.current ?? requestId();
     try {
       sessionStorage.setItem(validationStorageKey(capability), requestKey);
@@ -222,7 +259,13 @@ function ModelEditor({
       <div className="model-heading">
         <div>
           <h2>{title}</h2>
-          <p className="secondary">{image ? '用于封面和正文插图。' : '用于文章生成和内容改写。'}</p>
+          <p className="secondary">
+            {video
+              ? '使用火山方舟 Seedance 根据分镜描述生成动态画面。'
+              : image
+                ? '用于封面和正文插图。'
+                : '用于文章生成、内容改写和视频分镜。'}
+          </p>
         </div>
         <Tag color={!changed && validation?.state === 'SUCCEEDED' ? 'success' : 'default'}>
           {changed
@@ -244,7 +287,7 @@ function ModelEditor({
         }}
       >
         <fieldset className="form-fields" disabled={fieldsDisabled}>
-          {!image && (
+          {capability === 'text' && (
             <div className="form-field">
               <label htmlFor={fieldId('protocol')}>接口协议</label>
               <Select
@@ -267,13 +310,19 @@ function ModelEditor({
               />
             </div>
           )}
+          {video && (
+            <div className="form-field">
+              <label htmlFor={fieldId('protocol')}>接口协议</label>
+              <Input id={fieldId('protocol')} value="火山方舟 · Seedance 视频生成" readOnly />
+            </div>
+          )}
           <div className="form-field">
             <label htmlFor={fieldId('base-url')}>服务地址</label>
             <Input
               id={fieldId('base-url')}
               type="url"
               required
-              placeholder="https://api.example.com/v1"
+              placeholder={video ? arkBaseUrl : 'https://api.example.com/v1'}
               autoComplete="off"
               maxLength={2000}
               value={values.baseUrl}
@@ -288,8 +337,12 @@ function ModelEditor({
             )}
             <p id={fieldId('base-url-help')} className="form-note">
               填写 API 基础地址（含版本前缀），例如{' '}
-              {anthropic ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1'}。
-              本机服务可使用 HTTP 环回地址。
+              {video
+                ? arkBaseUrl
+                : anthropic
+                  ? 'https://api.anthropic.com/v1'
+                  : 'https://api.openai.com/v1'}
+              。 本机服务可使用 HTTP 环回地址。
             </p>
             <p className="endpoint-preview" aria-live="polite">
               请求路径{' '}
@@ -322,11 +375,13 @@ function ModelEditor({
             </div>
           )}
           <div className="form-field">
-            <label htmlFor={fieldId('name')}>模型名称</label>
+            <label htmlFor={fieldId('name')}>
+              {video ? '模型 ID 或推理接入点 ID' : '模型名称'}
+            </label>
             <Input
               id={fieldId('name')}
               required
-              placeholder="填写服务商支持的模型名称"
+              placeholder={video ? '例如 doubao-seedance-2-0-260128' : '填写服务商支持的模型名称'}
               autoComplete="off"
               maxLength={200}
               value={values.model}
@@ -334,6 +389,12 @@ function ModelEditor({
               aria-describedby={fieldErrors.model ? fieldId('name-error') : undefined}
               onChange={(event) => change({ model: event.target.value })}
             />
+            {video && (
+              <p className="form-note">
+                从方舟控制台复制已开通、支持文生视频的 Seedance 模型 ID，或以 ep- 开头的推理接入点
+                ID。
+              </p>
+            )}
             {fieldErrors.model && (
               <p id={fieldId('name-error')} className="inline-error" role="alert">
                 {fieldErrors.model}
@@ -346,19 +407,29 @@ function ModelEditor({
               id={fieldId('api-key')}
               disabled={clearKey || fieldsDisabled}
               autoComplete="new-password"
-              placeholder={config?.hasApiKey ? '留空保留现有密钥' : '请输入 API Key（如需要）'}
+              placeholder={
+                config?.hasApiKey
+                  ? '留空保留现有密钥'
+                  : video
+                    ? '请输入方舟 API Key'
+                    : '请输入 API Key（如需要）'
+              }
               maxLength={4096}
               value={values.apiKey ?? ''}
               aria-describedby={fieldId('api-key-help')}
               onChange={(event) => change({ apiKey: event.target.value })}
             />
             <p id={fieldId('api-key-help')} className="form-note">
-              {config?.hasApiKey
-                ? '已保存密钥；留空保留现有密钥，或勾选下方选项明确清除。'
-                : '由后端加密保存；无需密钥的本机服务可以留空。'}
+              {video
+                ? config?.hasApiKey
+                  ? '已保存视频模型密钥。留空可继续使用原密钥。'
+                  : '填写有权调用此模型的方舟 API Key，密钥由后端加密保存。'
+                : config?.hasApiKey
+                  ? '已保存密钥；留空保留现有密钥，或勾选下方选项明确清除。'
+                  : '由后端加密保存；无需密钥的本机服务可以留空。'}
             </p>
           </div>
-          {config?.hasApiKey && (
+          {config?.hasApiKey && !video && (
             <Checkbox
               checked={clearKey}
               disabled={fieldsDisabled}
@@ -418,19 +489,28 @@ function ModelEditor({
           >
             保存配置
           </Button>
-          <Button
-            onClick={() => void verify()}
-            aria-label={
-              unresolvedValidation ? `获取本次${image ? '图片' : '文本'}验证任务` : `验证${title}`
-            }
-            disabled={!config || changed || pending || checking || waitingForJob}
-          >
-            {unresolvedValidation ? '获取本次验证任务' : '实际生成验证'}
-          </Button>
+          {!video && (
+            <Button
+              onClick={() => void verify()}
+              aria-label={
+                unresolvedValidation ? `获取本次${image ? '图片' : '文本'}验证任务` : `验证${title}`
+              }
+              disabled={!config || changed || pending || checking || waitingForJob}
+            >
+              {unresolvedValidation ? '获取本次验证任务' : '实际生成验证'}
+            </Button>
+          )}
+          {video && config && (
+            <Button danger disabled={fieldsDisabled} onClick={() => void removeVideoModel()}>
+              移除视频模型
+            </Button>
+          )}
         </div>
       </form>
       <p className="form-note">
-        验证会实际调用模型，可能产生服务费用。文本与图片需要分别验证，保存配置本身不代表生成成功。
+        {video
+          ? '保存配置后，在文章的「制作抖音视频」面板生成动态镜头。每次向方舟提交新镜头都可能产生费用。'
+          : '验证会实际调用模型，可能产生服务费用。文本与图片需要分别验证，保存配置本身不代表生成成功。'}
       </p>
       {unresolvedValidation && !pending && (
         <p className="form-note">
@@ -481,17 +561,17 @@ export function Models({
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
   const [hasChanges, setHasChanges] = useState(false);
-  const dirty = useRef({ text: false, image: false });
+  const dirty = useRef({ text: false, image: false, video: false });
   const reload = useCallback(() => setVersion((current) => current + 1), []);
   const markDirty = (capability: AiCapability, changed: boolean) => {
     dirty.current[capability] = changed;
-    const next = dirty.current.text || dirty.current.image;
+    const next = Object.values(dirty.current).some(Boolean);
     setHasChanges(next);
     onDirtyChange(next);
   };
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!dirty.current.text && !dirty.current.image) return;
+      if (!Object.values(dirty.current).some(Boolean)) return;
       event.preventDefault();
       event.returnValue = '';
     };
@@ -523,7 +603,7 @@ export function Models({
       <div className="page-heading">
         <div>
           <h1>模型配置</h1>
-          <p className="secondary">配置文本与图片服务，保存后分别验证生成能力。</p>
+          <p className="secondary">分别配置文章写作、图片和动态视频使用的模型。</p>
         </div>
         <div className="heading-actions">
           {onOpenRecords && <Button onClick={() => onOpenRecords('ai')}>查看生成与验证记录</Button>}
@@ -557,7 +637,7 @@ export function Models({
       )}
       {models && (
         <div className="model-grid">
-          {(['text', 'image'] as const).map((capability) => (
+          {(['text', 'image', 'video'] as const).map((capability) => (
             <ModelEditor
               key={`${capability}-${models[capability]?.version ?? 0}`}
               capability={capability}

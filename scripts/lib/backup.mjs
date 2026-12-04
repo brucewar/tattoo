@@ -538,6 +538,28 @@ export const restoredTasksSql = `
     error='备份恢复后已暂停旧主题任务；原实例可能已调用模型，请核对结果后显式重试',
     "completedAt"=CURRENT_TIMESTAMP, "updatedAt"=CURRENT_TIMESTAMP
       WHERE state IN ('QUEUED', 'RUNNING');
+  DO $freeze_douyin$
+  BEGIN
+    IF to_regclass('"DouyinClip"') IS NOT NULL THEN
+      UPDATE "DouyinClip" SET state='UNCERTAIN',
+        error=CASE WHEN "taskId" IS NULL
+          THEN '备份恢复后已暂停旧镜头，原实例可能已提交。请先到方舟控制台核对，再决定是否重新生成。'
+          ELSE '备份恢复后已暂停旧镜头。已保留方舟任务编号，可在分镜中继续查询原任务。' END,
+        "updatedAt"=CURRENT_TIMESTAMP
+        WHERE state IN ('QUEUED', 'SUBMITTING', 'POLLING', 'DOWNLOADING');
+    END IF;
+    IF to_regclass('"DouyinVideo"') IS NOT NULL THEN
+      UPDATE "DouyinVideo" SET state='RENDER_FAILED', "renderId"=NULL,
+        error='备份恢复后已暂停合成。请先核对分镜素材，再重新生成视频。',
+        "updatedAt"=CURRENT_TIMESTAMP
+        WHERE state IN ('RENDER_PENDING', 'RENDERING');
+      UPDATE "DouyinVideo" AS video SET state='SCRIPT_FAILED',
+        error=job.error, "updatedAt"=CURRENT_TIMESTAMP
+        FROM "GenerationJob" AS job
+        WHERE video.state='SCRIPT_PENDING' AND video."scriptJobId"=job.id
+          AND job.state='UNCERTAIN';
+    END IF;
+  END $freeze_douyin$;
   COMMIT;
 `;
 

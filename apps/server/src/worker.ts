@@ -10,6 +10,8 @@ import { loadConfig } from './config';
 import { RuntimeModule } from './runtime.module';
 import { PublishingModule, PublishingService, WORKER_LOCK } from './publishing/publishing.module';
 import { AiModule } from './ai/ai.module';
+import { DouyinVideoModule } from './douyin/douyin.module';
+import { DouyinVideoService } from './douyin/service';
 import { AiService } from './ai/service';
 import { TopicCreationService } from './ai/topics';
 import { SourcesModule } from './sources/sources.module';
@@ -17,7 +19,7 @@ import { SourcesService } from './sources/service';
 
 const heartbeat = join(tmpdir(), 'tattoo-worker-health');
 
-@Module({ imports: [RuntimeModule, PublishingModule, AiModule, SourcesModule] })
+@Module({ imports: [RuntimeModule, PublishingModule, AiModule, SourcesModule, DouyinVideoModule] })
 class WorkerModule {}
 
 async function main() {
@@ -54,6 +56,7 @@ async function main() {
       logger: ['warn', 'error'],
     });
     const publishing = application.get(PublishingService);
+    const douyin = application.get(DouyinVideoService);
     const ai = application.get(AiService);
     const topics = application.get(TopicCreationService);
     const sources = application.get(SourcesService);
@@ -64,6 +67,7 @@ async function main() {
     };
     await publishing.recover();
     await ai.recover();
+    await douyin.recover();
     await topics.recover();
     await sources.recover();
     await writeFile(heartbeat, String(Date.now()), { mode: 0o600 });
@@ -95,7 +99,15 @@ async function main() {
       const topicCompleted = await topics.processNext(assertActive);
       await assertActive();
       const collected = await sources.processNext(assertActive);
-      if (!processed && !topicAdvanced && !generated && !topicCompleted && !collected)
+      const videoAdvanced = await douyin.processNext(assertActive);
+      if (
+        !processed &&
+        !topicAdvanced &&
+        !generated &&
+        !topicCompleted &&
+        !collected &&
+        !videoAdvanced
+      )
         await setTimeout(1000);
     }
     if (connectionError) throw new Error('执行权连接中断');

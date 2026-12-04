@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -25,6 +26,9 @@ export class AiController {
     @Body() body: unknown,
   ) {
     return { data: await this.ai.saveModel(capability, body) };
+  }
+  @Delete('models/video') async removeVideoModel() {
+    return { data: await this.ai.removeVideoModel() };
   }
   @Post('jobs') async create(@Body() body: unknown) {
     return { data: await this.ai.createJob(body) };

@@ -61,7 +61,8 @@ export function createAiMock(png) {
       input.system ?? '',
       ...(input.messages ?? []).map((message) => message.content ?? ''),
     ].join('\n');
-    const task = /TASK:(ARTICLE|REWRITE|TEST_TEXT)/.exec(instructions)?.[1] ?? 'UNKNOWN';
+    const task =
+      /TASK:(ARTICLE|REWRITE|DOUYIN_SCRIPT|TEST_TEXT)/.exec(instructions)?.[1] ?? 'UNKNOWN';
     calls[capability]++;
     requests.push({
       capability,
@@ -123,9 +124,25 @@ export function createAiMock(png) {
               digest: '模型生成摘要',
               body: '## 从灵感到文章\n\n这是一篇由隔离模型接口返回的测试文章。\n\n内容需要人工审阅后保存。',
             })
-          : task === 'REWRITE'
-            ? '这是模型改写后的段落。'
-            : '模型文字验证成功';
+          : task === 'DOUYIN_SCRIPT'
+            ? JSON.stringify({
+                title: '把文章变成短视频',
+                scenes: [
+                  {
+                    narration: '先从一个观点开始。',
+                    visual: '一个核心观点',
+                    motionPrompt: '远景缓慢推进，画面中心的月亮从山脊后升起。',
+                  },
+                  {
+                    narration: '再用一个例子说明。',
+                    visual: '用实例说明',
+                    motionPrompt: '镜头切至月面近景，一片薄云从右向左滑过。',
+                  },
+                ],
+              })
+            : task === 'REWRITE'
+              ? '这是模型改写后的段落。'
+              : '模型文字验证成功';
       if (protocol === 'responses') {
         outgoing.end(
           JSON.stringify({

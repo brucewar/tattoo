@@ -86,6 +86,7 @@ async function workspace(
     completedAt: timestamp,
   }));
   const models: AiModels = {
+    video: null,
     text: {
       capability: 'text',
       protocol: 'chat-completions',

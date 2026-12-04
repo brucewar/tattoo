@@ -10,9 +10,11 @@ import type {
 } from '@tattoo/contracts';
 import { api, errorMessage } from '../../api';
 import { date } from '../../ui';
+import { douyinScript, type DouyinScript } from '@tattoo/contracts';
 
 export const generationLabels: Record<AiGenerationKind, string> = {
   ARTICLE: '文章生成',
+  DOUYIN_SCRIPT: '抖音口播与分镜',
   REWRITE: '内容改写',
   COVER: '封面生成',
   ILLUSTRATION: '插图生成',
@@ -25,6 +27,7 @@ export const protocolLabels: Record<AiProtocol, string> = {
   responses: 'Responses',
   'anthropic-messages': 'Anthropic Messages',
   'images-generations': 'Images Generations',
+  'ark-video': '火山方舟 Seedance',
 };
 
 const states: Record<AiGenerationState, { label: string; color: string }> = {
@@ -91,6 +94,31 @@ export function useGenerationJob(id: string | null, enabled = true) {
     };
   }, [id, enabled, version]);
   return { job, error, loading, refresh };
+}
+
+function VideoScriptResult({ text }: { text: string }) {
+  let script: DouyinScript;
+  try {
+    script = douyinScript.parse(JSON.parse(text));
+  } catch {
+    return <p className="form-note">模型返回的内容无法显示为分镜，请在文章编辑页查看脚本状态。</p>;
+  }
+  return (
+    <section className="ai-article-result" aria-label="生成的视频分镜">
+      <h3>{script.title}</h3>
+      <ol>
+        {script.scenes.map((scene, index) => (
+          <li key={index}>
+            <h4>
+              分镜 {index + 1} · {scene.visual}
+            </h4>
+            <p>{scene.narration}</p>
+            {scene.motionPrompt && <p className="form-note">画面描述 · {scene.motionPrompt}</p>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 export function GenerationResult({ result }: { result: AiGenerationResult }) {
@@ -183,9 +211,16 @@ export function GenerationDetail({ id, onClose }: { id: string; onClose: () => v
           </p>
           <GenerationProgress job={job} />
           {job.prompt && <p className="ai-task-prompt">{job.prompt}</p>}
-          {job.result && <GenerationResult result={job.result} />}
+          {job.result &&
+            (job.kind === 'DOUYIN_SCRIPT' && job.result.type === 'text' ? (
+              <VideoScriptResult text={job.result.text} />
+            ) : (
+              <GenerationResult result={job.result} />
+            ))}
           <p className="form-note">
-            文章和图片候选需要在编辑页明确采用并保存，生成本身不会投递到微信。
+            {job.kind === 'DOUYIN_SCRIPT'
+              ? '在这篇文章的编辑页打开「制作抖音视频」，选择对应修订，可继续编辑分镜和制作视频。'
+              : '文章和图片候选需要在编辑页明确采用并保存，生成本身不会投递到微信。'}
           </p>
         </>
       )}

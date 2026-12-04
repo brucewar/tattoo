@@ -2,15 +2,16 @@ import { z } from 'zod';
 import type { Asset, DocumentNode } from './index';
 import type { SourceReferenceSnapshot } from './sources';
 
-export const aiCapabilities = ['text', 'image'] as const;
+export const aiCapabilities = ['text', 'image', 'video'] as const;
 export type AiCapability = (typeof aiCapabilities)[number];
 export const aiTextProtocols = ['chat-completions', 'responses', 'anthropic-messages'] as const;
 export type AiTextProtocol = (typeof aiTextProtocols)[number];
-export const aiProtocols = [...aiTextProtocols, 'images-generations'] as const;
+export const aiProtocols = [...aiTextProtocols, 'images-generations', 'ark-video'] as const;
 export type AiProtocol = (typeof aiProtocols)[number];
 export const aiGenerationKinds = [
   'ARTICLE',
   'REWRITE',
+  'DOUYIN_SCRIPT',
   'COVER',
   'ILLUSTRATION',
   'TEST_TEXT',
@@ -107,7 +108,7 @@ export type AiModelConfig = {
   updatedAt: string;
   lastValidation: AiValidation | null;
 };
-export type AiModels = { text: AiModelConfig | null; image: AiModelConfig | null };
+export type AiModels = Record<AiCapability, AiModelConfig | null>;
 export type AiGenerationResult =
   | { type: 'article'; title: string; digest: string; document: DocumentNode }
   | { type: 'text'; text: string }

@@ -9,6 +9,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AiModel, GenerationJob, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import {
+  aiCapabilities,
+  aiTextProtocols,
   aiGenerationInput,
   aiModelInput,
   type AiCapability,
@@ -21,6 +23,7 @@ import {
 } from '@tattoo/contracts';
 import { Database } from '../database';
 import type { Config } from '../config';
+import { ArkVideoProvider } from './video-provider';
 import { SecretBox } from '../security';
 import { AssetsService } from '../assets/assets.module';
 import { AiProviderError, normalizeModelBaseUrl, OpenAiProvider } from './provider';
@@ -55,14 +58,17 @@ export class AiService {
   }
 
   private async publicModel(model: AiModel): Promise<AiModelConfig> {
-    const verification = await this.database.generationJob.findFirst({
-      where: {
-        modelId: model.id,
-        configVersion: model.version,
-        kind: model.capability === 'text' ? 'TEST_TEXT' : 'TEST_IMAGE',
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    });
+    const verification =
+      model.capability === 'video'
+        ? null
+        : await this.database.generationJob.findFirst({
+            where: {
+              modelId: model.id,
+              configVersion: model.version,
+              kind: model.capability === 'text' ? 'TEST_TEXT' : 'TEST_IMAGE',
+            },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          });
     return {
       capability: model.capability,
       protocol: model.protocol as AiModelConfig['protocol'],
@@ -86,19 +92,23 @@ export class AiService {
   }
 
   async listModels(): Promise<AiModels> {
-    const models = await this.database.aiModel.findMany();
-    const result: AiModels = { text: null, image: null };
+    const models = await this.database.aiModel.findMany({ where: { configured: true } });
+    const result: AiModels = { text: null, image: null, video: null };
     for (const model of models) result[model.capability] = await this.publicModel(model);
     return result;
   }
 
   async saveModel(kind: unknown, value: unknown): Promise<AiModelConfig> {
-    const selected = parse(z.enum(['text', 'image']), kind);
+    const selected = parse(z.enum(aiCapabilities), kind);
     const input = parse(aiModelInput, value);
-    const protocol =
-      input.protocol ?? (selected === 'text' ? 'chat-completions' : 'images-generations');
-    if ((selected === 'image') !== (protocol === 'images-generations'))
-      throw new BadRequestException('所选协议不支持这项模型能力，请分别配置文本与图片模型');
+    const protocols = {
+      text: aiTextProtocols,
+      image: ['images-generations'],
+      video: ['ark-video'],
+    } as const;
+    const protocol = input.protocol ?? protocols[selected][0];
+    if (!(protocols[selected] as readonly string[]).includes(protocol))
+      throw new BadRequestException('所选协议不支持这项模型能力，请分别配置文本、图片与视频模型');
     if (input.clearApiKey && input.apiKey)
       throw new BadRequestException('清除密钥和设置新密钥不能同时执行');
     let baseUrl: string;
@@ -128,6 +138,7 @@ export class AiService {
       )
         throw new ConflictException('该模型正在生成内容，请等待任务结束后再修改配置');
       const fields = {
+        configured: true,
         protocol,
         baseUrl,
         model: input.model,
@@ -143,7 +154,7 @@ export class AiService {
       )
         throw new BadRequestException('更改服务来源时，请重新输入 API Key，或明确清除已保存密钥');
       if (
-        existing &&
+        existing?.configured &&
         !input.apiKey &&
         !input.clearApiKey &&
         existing.baseUrl === fields.baseUrl &&
@@ -154,6 +165,8 @@ export class AiService {
         existing.imageResponseFormat === fields.imageResponseFormat
       )
         return existing;
+      if (selected === 'video' && existing?.configured)
+        await this.checkVideoIdle(tx, existing.version);
       const apiKeyEncrypted = input.clearApiKey
         ? ''
         : input.apiKey
@@ -167,6 +180,52 @@ export class AiService {
         : tx.aiModel.create({ data: { ...fields, apiKeyEncrypted, capability: selected } });
     });
     return this.publicModel(model);
+  }
+
+  private async checkVideoIdle(tx: Prisma.TransactionClient, version: number) {
+    const active = await tx.douyinClip.findFirst({
+      where: {
+        modelVersion: version,
+        state: { in: ['QUEUED', 'SUBMITTING', 'POLLING', 'DOWNLOADING'] },
+      },
+      select: { id: true },
+    });
+    if (active) throw new ConflictException('该视频模型有镜头正在生成，完成后可更换或移除配置');
+  }
+
+  async removeVideoModel(): Promise<null> {
+    // Preserve the version counter so queued scenes can never use a newly created credential.
+    await this.database.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('tattoo-ai-model:video', 0))`;
+      const existing = await tx.aiModel.findUnique({ where: { capability: 'video' } });
+      if (existing?.configured) await this.checkVideoIdle(tx, existing.version);
+      await tx.aiModel.updateMany({
+        where: { capability: 'video', configured: true },
+        data: {
+          configured: false,
+          baseUrl: '',
+          model: '',
+          apiKeyEncrypted: '',
+          version: { increment: 1 },
+        },
+      });
+    });
+    return null;
+  }
+
+  async videoProvider(expectedVersion?: number): Promise<ArkVideoProvider> {
+    const config = await this.database.aiModel.findUnique({ where: { capability: 'video' } });
+    if (!config?.configured) throw new BadRequestException('请先在模型配置中保存视频模型');
+    if (expectedVersion !== undefined && expectedVersion !== config.version)
+      throw new ConflictException('视频模型配置已更改，请确认新模型后重新发起制作');
+    if (!config.apiKeyEncrypted)
+      throw new BadRequestException('请先在视频模型配置中填写方舟 API Key');
+    return new ArkVideoProvider(
+      config.baseUrl,
+      config.model,
+      config.version,
+      this.secrets.decrypt(config.apiKeyEncrypted),
+    );
   }
 
   private publicJob(job: GenerationJob): AiGenerationJob {
@@ -192,7 +251,10 @@ export class AiService {
     };
   }
 
-  async createJob(value: unknown): Promise<AiGenerationJob> {
+  async createJob(
+    value: unknown,
+    database: Prisma.TransactionClient = this.database,
+  ): Promise<AiGenerationJob> {
     const input = parse(aiGenerationInput, value);
     const providedSourceText = input.sourceText ?? '';
     const sourceIds = input.sourceIds ?? [];
@@ -207,7 +269,7 @@ export class AiService {
         }),
       )
       .digest('hex');
-    const previous = await this.database.generationJob.findUnique({
+    const previous = await database.generationJob.findUnique({
       where: { requestKey: input.requestKey },
     });
     if (previous) {
@@ -216,7 +278,7 @@ export class AiService {
       return this.publicJob(previous);
     }
     const selectedSources = sourceIds.length
-      ? await this.database.source.findMany({ where: { id: { in: sourceIds } } })
+      ? await database.source.findMany({ where: { id: { in: sourceIds } } })
       : [];
     if (selectedSources.length !== sourceIds.length)
       throw new NotFoundException('选择的资料不存在，请刷新资料列表后重新选择');
@@ -247,20 +309,20 @@ export class AiService {
       );
     if (
       input.articleId &&
-      !(await this.database.article.findUnique({
+      !(await database.article.findUnique({
         where: { id: input.articleId },
         select: { id: true },
       }))
     )
       throw new NotFoundException('关联文章不存在');
     const selected = capability(input.kind);
-    const model = await this.database.aiModel.findUnique({ where: { capability: selected } });
+    const model = await database.aiModel.findUnique({ where: { capability: selected } });
     if (!model)
       throw new BadRequestException(
         `请先在模型配置中保存${selected === 'text' ? '文本' : '图片'}模型`,
       );
     try {
-      const job = await this.database.generationJob.create({
+      const job = await database.generationJob.create({
         data: {
           requestKey: input.requestKey,
           kind: input.kind,
@@ -279,7 +341,7 @@ export class AiService {
       return this.publicJob(job);
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
-        const repeated = await this.database.generationJob.findUnique({
+        const repeated = await database.generationJob.findUnique({
           where: { requestKey: input.requestKey },
         });
         if (repeated?.inputHash === inputHash) return this.publicJob(repeated);

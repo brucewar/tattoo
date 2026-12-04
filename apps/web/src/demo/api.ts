@@ -108,6 +108,7 @@ function toRevision(article: Article): Revision {
 }
 
 const models: AiModels = {
+  video: null,
   text: {
     capability: 'text',
     protocol: 'chat-completions',

@@ -11,6 +11,7 @@ import { ArticleToolbar } from './article/Toolbar';
 import { ArticleMetadata } from './article/Metadata';
 import { ArticleRevisionActions } from './article/RevisionViews';
 import { PlatformExport } from './article/PlatformExport';
+import { DouyinVideo } from './article/DouyinVideo';
 import { ZhihuPublish } from './article/ZhihuPublish';
 import { ArticleLinkDialog } from './article/LinkDialog';
 import { ArticleDelivery } from './article/ArticleDelivery';
@@ -47,6 +48,9 @@ export function ArticleEditor({
   const [deliveryActive, setDeliveryActive] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [zhihuOpen, setZhihuOpen] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [videoDirty, setVideoDirty] = useState(false);
+  const videoOpener = useRef<HTMLButtonElement | null>(null);
   const zhihuOpener = useRef<HTMLButtonElement | null>(null);
   const exportOpener = useRef<HTMLButtonElement | null>(null);
   const [aiDirty, setAiDirty] = useState(false);
@@ -58,7 +62,7 @@ export function ArticleEditor({
   const uploadHandler = useRef<(file: File, cover: boolean) => void>(() => undefined);
   const dirty = fingerprint(draft) !== baseline;
   const busy = saving || uploading;
-  const platformOpen = exportOpen || zhihuOpen;
+  const platformOpen = exportOpen || zhihuOpen || videoOpen;
   const overlayActive = revisionActive || deliveryActive || linkOpen || platformOpen;
   const editor = useEditor({
     extensions: [
@@ -140,19 +144,19 @@ export function ArticleEditor({
     };
   }, []);
   useEffect(() => {
-    onDirtyChange(dirty || busy || aiDirty);
+    onDirtyChange(dirty || busy || aiDirty || videoDirty);
     return () => onDirtyChange(false);
-  }, [dirty, busy, aiDirty, onDirtyChange]);
+  }, [dirty, busy, aiDirty, videoDirty, onDirtyChange]);
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (dirty || busy || aiDirty) {
+      if (dirty || busy || aiDirty || videoDirty) {
         event.preventDefault();
         event.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', beforeUnload);
     return () => window.removeEventListener('beforeunload', beforeUnload);
-  }, [dirty, busy, aiDirty]);
+  }, [dirty, busy, aiDirty, videoDirty]);
   useEffect(() => {
     editor?.setEditable(!busy && !loading && !overlayActive, false);
   }, [editor, busy, loading, overlayActive]);
@@ -287,7 +291,7 @@ export function ArticleEditor({
   };
   const back = () => {
     if (
-      (dirty || busy || aiDirty) &&
+      (dirty || busy || aiDirty || videoDirty) &&
       !window.confirm('文章有未保存修改、AI 助手有待处理输入或请求。确定离开当前编辑页吗？')
     )
       return;
@@ -351,6 +355,16 @@ export function ArticleEditor({
             title={article ? '选择平台并导出文案和配图' : '保存文章后即可导出'}
           >
             平台导出
+          </Button>
+          <Button
+            title={article ? '将已保存的文章制作为竖屏视频' : '保存文章后即可制作视频'}
+            disabled={!article || busy || loading || overlayActive}
+            onClick={(event) => {
+              videoOpener.current = event.currentTarget;
+              setVideoOpen(true);
+            }}
+          >
+            制作抖音视频
           </Button>
           <Button
             disabled={!article || busy || loading || overlayActive}
@@ -550,6 +564,16 @@ export function ArticleEditor({
           remoteWritesEnabled={remoteWritesEnabled}
           opener={zhihuOpener}
           onClose={() => setZhihuOpen(false)}
+        />
+      )}
+      {videoOpen && article && (
+        <DouyinVideo
+          article={article}
+          articleDirty={dirty}
+          onConfigureModels={onConfigureModels}
+          opener={videoOpener}
+          onDirtyChange={setVideoDirty}
+          onClose={() => setVideoOpen(false)}
         />
       )}
       {exportOpen && article && (

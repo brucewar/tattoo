@@ -14,7 +14,14 @@ RUN npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:22-bookworm-slim AS application
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+# Use Node's bundled CA roots for the first HTTPS fetch, then install Debian's trust store.
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && node -e "require('node:fs').writeFileSync('/tmp/debian-ca.pem', require('node:tls').rootCertificates.join('\n'))" \
+    && apt-get -o Acquire::https::CaInfo=/tmp/debian-ca.pem update \
+    && apt-get -o Acquire::https::CaInfo=/tmp/debian-ca.pem install -y --no-install-recommends \
+        ca-certificates openssl ffmpeg espeak-ng fonts-noto-cjk \
+    && rm /tmp/debian-ca.pem \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 LABEL org.opencontainers.image.title="Tattoo" \
       org.opencontainers.image.source="https://github.com/brucewar/tattoo" \

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal, Sheet, Spin } from './components/ui';
 import {
   Files,
@@ -22,6 +22,7 @@ import { Models } from './views/Models';
 import { Sources } from './views/Sources';
 import { Security } from './views/Security';
 import { isDemo } from './demo/mode';
+import { DouyinVideoSampleSheet } from './components/article/DouyinVideoSampleSheet';
 
 type Section = 'content' | 'accounts' | 'records' | 'models' | 'sources' | 'security';
 type RecordsTab = 'deliveries' | 'ai' | 'sources';
@@ -35,6 +36,10 @@ const sections = [
 ] as const;
 
 export function App() {
+  const workspaceMain = useRef<HTMLElement | null>(null);
+  const [showVideoSample, setShowVideoSample] = useState(
+    () => isDemo && new URLSearchParams(window.location.search).get('demo') === 'douyin',
+  );
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [bootError, setBootError] = useState('');
   const [expired, setExpired] = useState(false);
@@ -255,7 +260,7 @@ export function App() {
             <span>{sections.find((item) => item.id === section)?.label}</span>
             <span className="workspace-local">个人工作台</span>
           </header>
-          <main className="main-content" id="workspace-main" tabIndex={-1}>
+          <main className="main-content" id="workspace-main" ref={workspaceMain} tabIndex={-1}>
             {isDemo && (
               <Alert
                 type="info"
@@ -307,6 +312,17 @@ export function App() {
           </main>
         </div>
       </div>
+      {isDemo && showVideoSample && (
+        <DouyinVideoSampleSheet
+          opener={workspaceMain}
+          onClose={() => {
+            setShowVideoSample(false);
+            const url = new URL(window.location.href);
+            url.searchParams.delete('demo');
+            window.history.replaceState(window.history.state, '', url);
+          }}
+        />
+      )}
       {expired && (
         <div className="session-expired-scrim" data-ui="session-expired-scrim" aria-hidden="true" />
       )}

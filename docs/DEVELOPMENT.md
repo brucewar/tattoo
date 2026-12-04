@@ -22,6 +22,8 @@ npm run dev
 
 开发覆盖文件只把 PostgreSQL 映射到宿主环回地址的 55433 端口，不用于 NAS 正式部署。
 
+直接在宿主机启动 Worker 制作抖音视频时，需在 PATH 中提供带 libass 和 H.264 编码器的 FFmpeg 及 ffprobe。Linux 还需安装 `espeak-ng`（普通话语音 `cmn`）和思源黑体或 Noto Sans CJK 字体。Windows 使用已安装的简体中文桌面语音。Docker 源码镜像内包含 Linux 依赖。本地开发另开一个终端运行 `npm run worker -w @tattoo/server`，由 Worker 处理口播和视频任务。独立测试数据库就绪且 API 和 Worker 构建完成后，可通过 `node tests/e2e/run-p2.mjs douyin-video.spec.ts douyin-motion-api.spec.ts` 检查编辑、逐镜生成、播放与下载。动态验收使用本地模拟方舟服务和真正的 MP4 片源。
+
 ## 前端组件与外观
 
 工作台采用 React、TypeScript、项目内维护的 shadcn/ui 组件、Tailwind 和 Tiptap。基础控件与应用封装集中维护，不重新引入 Ant Design 或另一套全局主题。管理页保持紧凑的信息层级，文章正文保持适合阅读的宽度；新增控件需同时检查浅色、深色、键盘和窄屏状态。

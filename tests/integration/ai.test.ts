@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { PrismaClient } from '@prisma/client';
 import type {
+  DouyinVideoProject,
   AiGenerationInput,
   AiGenerationJob,
   AiModelConfig,
@@ -18,6 +19,15 @@ import type {
 import { Client } from 'pg';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  advanceDouyinClip,
+  clipPath,
+  recoverDouyinClips,
+} from '../../apps/server/src/douyin/clip-worker';
+import { ArkVideoProvider } from '../../apps/server/src/ai/video-provider';
+import { AiProviderError } from '../../apps/server/src/ai/provider';
+import * as videoRenderer from '../../apps/server/src/douyin/render-video';
+import { DouyinVideoService } from '../../apps/server/src/douyin/service';
 import { AiService } from '../../apps/server/src/ai/service';
 import { TopicCreationService } from '../../apps/server/src/ai/topics';
 import { ContentService } from '../../apps/server/src/content/service';
@@ -384,6 +394,13 @@ describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', (
         const rows = await connection.query(`SELECT COUNT(*) AS count FROM "${table}"`);
         expect(Number(rows.rows[0].count)).toBe(0);
       }
+      await connection.query(
+        await readFile(join(migrations, '20261203090000_ai_video_model', 'migration.sql'), 'utf8'),
+      );
+      expect((await connection.query('SELECT "configured" FROM "AiModel"')).rows).toEqual([
+        { configured: true },
+        { configured: true },
+      ]);
       const configurations = await connection.query(
         'SELECT "capability", "protocol", "anthropicMaxTokens", "version", "apiKeyEncrypted" FROM "AiModel" ORDER BY "capability"::text',
       );
@@ -1163,5 +1180,308 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(ready.state).toBe('SUCCEEDED');
     expect(await database.article.count()).toBe(beforeArticles + 1);
     expect(model.calls).toEqual(before);
+  });
+});
+
+describe('文章修订生成抖音视频', () => {
+  it('生成一次脚本、保存编辑和锁定成片版本，授权媒体支持预览及下载', async () => {
+    await configure('text', { protocol: 'responses' });
+    const assets = new AssetsService(database as Database, config);
+    const videos = new DouyinVideoService(database as Database, ai, assets, config);
+    const image = await assets.upload(
+      await sharp({ create: { width: 100, height: 100, channels: 3, background: '#789456' } })
+        .png()
+        .toBuffer(),
+      '原稿配图.png',
+    );
+    const article = await content.create({
+      title: '选定的文章修订',
+      document: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: '本篇只介绍种植绿萝的经验。' }] },
+        ],
+      },
+      coverId: image.id,
+    });
+    const base = `/articles/${article.id}/revisions/${article.revisionId}/douyin`;
+    const get = () => request(base).then(data<DouyinVideoProject>);
+    expect(await request(base, 'GET', undefined, '').then((r) => r.status)).toBe(401);
+    expect(await request(base).then(data)).toBeNull();
+    expect(await request(base.replace(article.id, randomUUID())).then((r) => r.status)).toBe(404);
+    const payload = { requestKey: randomUUID() };
+    const repeated = await Promise.all(
+      [1, 2].map(() => request(base + '/script', 'POST', payload).then(data<DouyinVideoProject>)),
+    );
+    expect(repeated[0]!.id).toBe(repeated[1]!.id);
+    expect(
+      await database.generationJob.count({
+        where: { articleId: article.id, kind: 'DOUYIN_SCRIPT' },
+      }),
+    ).toBe(1);
+    await processNext();
+    await videos.processNext(async () => {});
+    expect(model.requests.at(-1)).toMatchObject({
+      task: 'DOUYIN_SCRIPT',
+      prompt: expect.stringContaining('种植绿萝'),
+    });
+    const draft = await get();
+    expect(draft.state).toBe('DRAFT');
+    const edited = {
+      title: '定稿后的标题',
+      scenes: [{ narration: '我修改了口播稿。', visual: '修改后的分镜' }],
+    };
+    expect(
+      await request(base, 'PATCH', { version: draft.version, ...edited, scenes: [] }).then(
+        (r) => r.status,
+      ),
+    ).toBe(400);
+    const saved = await request(base, 'PATCH', { version: draft.version, ...edited }).then(
+      data<DouyinVideoProject>,
+    );
+    expect(
+      await request(base + '/render', 'POST', { version: draft.version }).then((r) => r.status),
+    ).toBe(409);
+    await data(await request(base + '/render', 'POST', { version: saved.version }));
+    expect(
+      await request(base, 'PATCH', { version: saved.version, ...edited }).then((r) => r.status),
+    ).toBe(409);
+    const bytes = Buffer.from('fixture media data');
+    const renderer = vi
+      .spyOn(videoRenderer, 'renderDouyinVideo')
+      .mockImplementation(async (script, output) => {
+        expect(script).toEqual({
+          title: edited.title,
+          visualMode: 'still',
+          scenes: [{ ...edited.scenes[0], imagePath: (await assets.getFile(image.id)).path }],
+        });
+        await writeFile(output, bytes);
+      });
+    try {
+      await videos.processNext(async () => {});
+      expect(renderer).toHaveBeenCalledTimes(1);
+      const ready = await get();
+      expect(ready.state).toBe('READY');
+      expect((await fetch(origin + ready.previewUrl)).status).toBe(401);
+      const preview = await fetch(origin + ready.previewUrl, {
+        headers: { Cookie: cookie, Range: 'bytes=0-3' },
+      });
+      expect(preview.status).toBe(206);
+      expect(Buffer.from(await preview.arrayBuffer())).toEqual(bytes.subarray(0, 4));
+      const download = await fetch(origin + ready.downloadUrl, { headers: { Cookie: cookie } });
+      expect(download.headers.get('content-disposition')).toContain('attachment');
+      expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes);
+      await request(base, 'PATCH', { version: saved.version, ...edited, title: '另一版标题' }).then(
+        data,
+      );
+      expect((await fetch(origin + ready.previewUrl, { headers: { Cookie: cookie } })).status).toBe(
+        404,
+      );
+    } finally {
+      renderer.mockRestore();
+    }
+  }, 30000);
+});
+
+describe('独立的视频模型配置', () => {
+  it('视频协议和密钥独立，清空与重新配置不能复用已排队镜头的版本', async () => {
+    const path = '/ai/models/video';
+    const get = () => request('/ai/models').then(data<AiModels>);
+    const before = await get();
+    expect(before.video).toBeNull();
+    const body = {
+      baseUrl: modelBaseUrl,
+      model: 'ep-seedance-video',
+      protocol: 'ark-video',
+      apiKey: 'mock-ark-key',
+    };
+    expect((await request(path, 'PUT', body, '')).status).toBe(401);
+    expect((await request('/ai/models/text', 'PUT', body)).status).toBe(400);
+    expect((await request(path, 'PUT', { ...body, protocol: 'images-generations' })).status).toBe(
+      400,
+    );
+    const saved = await request(path, 'PUT', body).then(data<AiModelConfig>);
+    expect(saved).toMatchObject({ protocol: 'ark-video', hasApiKey: true, lastValidation: null });
+    expect(await request('/ai/models').then((res) => res.text())).not.toContain('mock-ark-key');
+    const row = await database.aiModel.findUniqueOrThrow({ where: { capability: 'video' } });
+    expect(row.apiKeyEncrypted).not.toBe(body.apiKey);
+    expect(new SecretBox(encryptionKey).decrypt(row.apiKeyEncrypted)).toBe(body.apiKey);
+    expect((await ai.videoProvider(saved.version)).model).toBe(body.model);
+    expect(
+      (await request(path, 'PUT', { ...body, baseUrl: 'https://other.example/api/v3', apiKey: '' }))
+        .status,
+    ).toBe(400);
+    expect((await get()).text).toEqual(before.text);
+    expect((await get()).image).toEqual(before.image);
+    await request(path, 'DELETE').then(data);
+    expect((await get()).video).toBeNull();
+    await expect(ai.videoProvider(saved.version)).rejects.toThrow('保存视频模型');
+    const restored = await request(path, 'PUT', { ...body, apiKey: '' }).then(data<AiModelConfig>);
+    expect(restored.version).toBeGreaterThan(saved.version);
+    expect(restored.hasApiKey).toBe(false);
+    await expect(ai.videoProvider(saved.version)).rejects.toThrow('已更改');
+    await expect(ai.videoProvider(restored.version)).rejects.toThrow('API Key');
+  });
+});
+
+describe('逐镜头视频任务和重启恢复', () => {
+  const active = async () => {};
+  async function makeClip() {
+    await configure('text');
+    const article = await content.create({
+      title: '镜头素材',
+      document: { type: 'doc', content: [{ type: 'paragraph' }] },
+    });
+    const job = await ai.createJob({
+      kind: 'DOUYIN_SCRIPT',
+      requestKey: randomUUID(),
+      articleId: article.id,
+      prompt: '脚本',
+    });
+    const video = await database.douyinVideo.create({
+      data: { revisionId: article.revisionId, scriptJobId: job.id, state: 'DRAFT' },
+    });
+    return database.douyinClip.create({
+      data: {
+        videoId: video.id,
+        key: randomUUID(),
+        model: 'clip-model',
+        modelVersion: 7,
+        prompt: '拍摄叶片上滚动的露珠',
+        attemptId: randomUUID(),
+      },
+    });
+  }
+
+  it('镜头制作期间保留其视频模型和密钥，结束后允许切换', async () => {
+    const endpoint = '/ai/models/video';
+    const settings = {
+      protocol: 'ark-video',
+      baseUrl: modelBaseUrl,
+      model: 'fixture-original',
+      apiKey: 'mock-ark-key',
+    };
+    const saved = await request(endpoint, 'PUT', settings).then(data<AiModelConfig>);
+    const clip = await makeClip();
+    await database.douyinClip.update({
+      where: { id: clip.id },
+      data: { state: 'POLLING', modelVersion: saved.version, taskId: 'fixture-task' },
+    });
+    const replacement = { ...settings, model: 'fixture-new', apiKey: '' };
+    expect((await request(endpoint, 'PUT', replacement)).status).toBe(409);
+    expect((await request(endpoint, 'DELETE')).status).toBe(409);
+    expect((await ai.videoProvider(saved.version)).model).toBe(saved.model);
+    await database.douyinClip.update({ where: { id: clip.id }, data: { state: 'READY' } });
+    expect(
+      (await request(endpoint, 'PUT', replacement).then(data<AiModelConfig>)).version,
+    ).toBeGreaterThan(saved.version);
+  });
+
+  it('每镜只提交一次，临时查询失败后按原编号下载到固定的镜头文件', async () => {
+    const row = await makeClip();
+    const provider = new ArkVideoProvider(
+      'https://ark.example/api/v3',
+      row.model,
+      row.modelVersion,
+      'fixture',
+    );
+    const api = vi.spyOn(ai, 'videoProvider').mockResolvedValue(provider);
+    const create = vi.spyOn(provider, 'createTask').mockResolvedValue('cgt-clip-fixture');
+    const query = vi
+      .spyOn(provider, 'getTask')
+      .mockRejectedValueOnce(new AiProviderError('服务暂时不可用'))
+      .mockResolvedValueOnce({ status: 'pending' })
+      .mockResolvedValueOnce({ status: 'succeeded', url: 'https://cdn.example/test' });
+    const bytes = Buffer.from('bounded test clip output');
+    const download = vi.spyOn(provider, 'download').mockImplementation(async (_url, file) => {
+      await writeFile(file, bytes);
+    });
+    const step = () => advanceDouyinClip(database as Database, ai, active, storage);
+    const current = () => database.douyinClip.findUniqueOrThrow({ where: { id: row.id } });
+    const due = () =>
+      database.douyinClip.update({ where: { id: row.id }, data: { nextPollAt: new Date(0) } });
+    try {
+      await step();
+      expect(await current()).toMatchObject({
+        state: 'POLLING',
+        taskId: 'cgt-clip-fixture',
+        attemptId: row.attemptId,
+      });
+      await database.douyinClip.update({ where: { id: row.id }, data: { state: 'QUEUED' } });
+      await step();
+      expect(create).toHaveBeenCalledTimes(1);
+      expect((await current()).state).toBe('POLLING');
+      await step();
+      expect(await current()).toMatchObject({ state: 'POLLING', retryCount: 1 });
+      expect(await step()).toBe(false);
+      await due();
+      await step();
+      expect(await current()).toMatchObject({ state: 'POLLING', retryCount: 0, error: null });
+      await due();
+      await step();
+      expect(await current()).toMatchObject({ state: 'READY', taskId: 'cgt-clip-fixture' });
+      expect(await readFile(clipPath(row.attemptId, storage))).toEqual(bytes);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(api.mock.calls.every(([v]) => v === row.modelVersion)).toBe(true);
+    } finally {
+      api.mockRestore();
+    }
+  });
+
+  it('回执丢失暂停付费提交，已登记的远端任务和已落盘镜头可安全恢复', async () => {
+    const row = await makeClip();
+    const provider = new ArkVideoProvider(
+      'https://ark.example/api/v3',
+      row.model,
+      row.modelVersion,
+      'fixture',
+    );
+    const api = vi.spyOn(ai, 'videoProvider').mockResolvedValue(provider);
+    const create = vi
+      .spyOn(provider, 'createTask')
+      .mockRejectedValue(new AiProviderError('回执未取回', true));
+    const db = database as Database;
+    const current = () => database.douyinClip.findUniqueOrThrow({ where: { id: row.id } });
+    try {
+      await advanceDouyinClip(db, ai, active, storage);
+      expect(await current()).toMatchObject({ state: 'UNCERTAIN', taskId: null });
+      expect(await advanceDouyinClip(db, ai, active, storage)).toBe(false);
+      expect(create).toHaveBeenCalledTimes(1);
+      const where = { id: row.id };
+      await database.douyinClip.update({
+        where,
+        data: { state: 'POLLING', taskId: 'cgt-existing', retryCount: 5, nextPollAt: new Date(0) },
+      });
+      vi.spyOn(provider, 'getTask').mockRejectedValueOnce(new AiProviderError('临时网络错误'));
+      await advanceDouyinClip(db, ai, active, storage);
+      expect(await current()).toMatchObject({
+        state: 'UNCERTAIN',
+        taskId: 'cgt-existing',
+        retryCount: 6,
+      });
+      await database.douyinClip.update({ where, data: { state: 'SUBMITTING', taskId: null } });
+      await recoverDouyinClips(db, storage);
+      expect((await current()).state).toBe('UNCERTAIN');
+      await database.douyinClip.update({
+        where,
+        data: { state: 'DOWNLOADING', taskId: 'cgt-existing' },
+      });
+      const dest = clipPath(row.attemptId, storage);
+      await mkdir(dirname(dest), { recursive: true });
+      const partial = dest + '.part-' + randomUUID();
+      await writeFile(partial, 'interrupted');
+      await recoverDouyinClips(db, storage);
+      expect(await current()).toMatchObject({ state: 'POLLING', taskId: 'cgt-existing' });
+      await expect(readFile(partial)).rejects.toMatchObject({ code: 'ENOENT' });
+      await database.douyinClip.update({ where, data: { state: 'DOWNLOADING' } });
+      await writeFile(dest, 'atomically installed clip');
+      await recoverDouyinClips(db, storage);
+      expect((await current()).state).toBe('READY');
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      api.mockRestore();
+    }
   });
 });

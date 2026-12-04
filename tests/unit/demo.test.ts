@@ -62,6 +62,14 @@ describe('browser-only GitHub Pages demo', () => {
         api(path, request('POST', { apiKey: 'real-secret', password: 'real-password' })),
       ).rejects.toMatchObject({ code: 'DEMO_DISABLED' });
     }
+    await expect(
+      api('/ai/models/video', request('PUT', { apiKey: 'real-secret' })),
+    ).rejects.toMatchObject({
+      code: 'DEMO_DISABLED',
+    });
+    await expect(api('/ai/models/video', { method: 'DELETE' })).rejects.toMatchObject({
+      code: 'DEMO_DISABLED',
+    });
     expect([...values.values()].join('')).not.toContain('real-secret');
     expect(values.size).toBe(0);
     await expect(api('/unknown')).rejects.toMatchObject({ status: 404 });

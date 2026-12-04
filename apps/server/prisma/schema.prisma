@@ -28,11 +28,13 @@ enum AssetKind {
 enum AiCapability {
   text
   image
+  video
 }
 
 enum GenerationKind {
   ARTICLE
   REWRITE
+  DOUYIN_SCRIPT
   COVER
   ILLUSTRATION
   TEST_TEXT
@@ -64,6 +66,7 @@ enum SourceJobState {
 model AiModel {
   id                  String          @id @default(uuid()) @db.Uuid
   capability          AiCapability    @unique
+  configured          Boolean         @default(true)
   protocol            String          @default("chat-completions")
   baseUrl             String
   model               String
@@ -78,6 +81,7 @@ model AiModel {
 }
 
 model GenerationJob {
+  douyinVideo    DouyinVideo?
   id             String          @id @default(uuid()) @db.Uuid
   requestKey     String          @unique @db.Uuid
   kind           GenerationKind
@@ -280,6 +284,7 @@ model Article {
 }
 
 model Revision {
+  douyinVideo DouyinVideo?
   id          String          @id @default(uuid()) @db.Uuid
   articleId   String          @db.Uuid
   article     Article         @relation("ArticleRevisions", fields: [articleId], references: [id], onDelete: Restrict)
@@ -394,4 +399,77 @@ model DeliveryEvent {
   createdAt  DateTime         @default(now())
 
   @@index([deliveryId, createdAt])
+}
+
+enum DouyinVideoState {
+  SCRIPT_PENDING
+  SCRIPT_FAILED
+  DRAFT
+  RENDER_PENDING
+  RENDERING
+  RENDER_FAILED
+  READY
+}
+
+model DouyinVideo {
+  id          String           @id @default(uuid()) @db.Uuid
+  revisionId  String           @unique @db.Uuid
+  revision    Revision         @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  scriptJobId String           @unique @db.Uuid
+  scriptJob   GenerationJob    @relation(fields: [scriptJobId], references: [id], onDelete: Restrict)
+  version     Int              @default(1)
+  state       DouyinVideoState @default(SCRIPT_PENDING)
+  title       String           @default("")
+  scenes      Json             @default("[]")
+  mode             String       @default("local")
+  videoModelVersion Int?
+  renderCheckAt    DateTime     @default(now())
+  clips            DouyinClip[]
+  renderId    String?          @db.Uuid
+  artifactId  String?          @db.Uuid
+  error       String?
+  updatedAt   DateTime         @updatedAt
+
+  @@index([state, updatedAt])
+}
+
+enum DouyinClipState {
+  QUEUED
+  SUBMITTING
+  POLLING
+  DOWNLOADING
+  READY
+  FAILED
+  UNCERTAIN
+}
+
+model DouyinClip {
+  id               String          @id @default(uuid()) @db.Uuid
+  videoId          String          @db.Uuid
+  video            DouyinVideo     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  key              String
+  prompt           String
+  model            String
+  modelVersion     Int
+  state            DouyinClipState @default(QUEUED)
+  taskId           String?
+  attemptId        String          @unique @default(uuid()) @db.Uuid
+  attemptStartedAt DateTime        @default(now())
+  error            String?
+  retryCount       Int             @default(0)
+  nextPollAt       DateTime        @default(now())
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  requests         DouyinClipRequest[]
+
+  @@unique([videoId, key])
+  @@index([state, nextPollAt])
+}
+
+model DouyinClipRequest {
+  requestKey String      @id @db.Uuid
+  clipId     String      @db.Uuid
+  clip       DouyinClip  @relation(fields: [clipId], references: [id], onDelete: Cascade)
+
+  @@index([clipId])
 }

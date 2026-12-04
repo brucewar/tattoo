@@ -79,8 +79,14 @@ describe('备份完整性与归档提取边界', () => {
     const content = archive([
       { name: './', type: '5' },
       { name: './image.jpg', data: Buffer.alloc(733, 255) },
+      { name: './douyin-videos', type: '5' },
+      { name: './douyin-videos/clips', type: '5' },
+      {
+        name: './douyin-videos/clips/c97e6c3d-25dd-477c-bb2e-8033ad4c2cd2.mp4',
+        data: Buffer.from('clip'),
+      },
     ]);
-    await expect(checkTar(content)).resolves.toBe(2);
+    await expect(checkTar(content)).resolves.toBe(5);
     const digest = await fileDigest(join(directory, 'assets.tar'));
     expect(digest).toEqual({
       bytes: content.length,
