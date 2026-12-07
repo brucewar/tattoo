@@ -381,6 +381,7 @@ export function ArticleEditor({
             busy={busy || loading || revisionActive || linkOpen || platformOpen}
             remoteWritesEnabled={remoteWritesEnabled}
             onNotice={setNotice}
+            onAdoptTitle={(title) => setDraft((current) => ({ ...current, title }))}
             onInspectRecords={onInspectRecords}
             onActivityChange={setDeliveryActive}
           />

@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Modal, Pagination, Select, Sheet, Spin } from '../ui';
-import type { Account, Article, DeliveryCheck } from '@tattoo/contracts';
+import {
+  WECHAT_TITLE_MAX_LENGTH,
+  type Account,
+  type Article,
+  type DeliveryCheck,
+} from '@tattoo/contracts';
 import { api, ApiError, errorMessage, jsonRequest } from '../../api';
 import { date, type DeliveryRecord, type Page } from '../../ui';
 import { DeliveryDetail } from '../DeliveryDetail';
+import { WechatTitleSuggestion } from './WechatTitleSuggestion';
 
 export function ArticleDelivery({
   article,
@@ -11,6 +17,7 @@ export function ArticleDelivery({
   busy,
   remoteWritesEnabled,
   onNotice,
+  onAdoptTitle,
   onInspectRecords,
   onActivityChange,
 }: {
@@ -19,6 +26,7 @@ export function ArticleDelivery({
   busy: boolean;
   remoteWritesEnabled: boolean;
   onNotice: (text: string) => void;
+  onAdoptTitle: (title: string) => void;
   onInspectRecords: () => void;
   onActivityChange: (active: boolean) => void;
 }) {
@@ -359,6 +367,22 @@ export function ArticleDelivery({
                 {check.problems.map((problem, index) => (
                   <Alert type="error" showIcon message={problem} key={`problem-${index}`} />
                 ))}
+                {snapshot && check.title.length > WECHAT_TITLE_MAX_LENGTH && (
+                  <WechatTitleSuggestion
+                    key={snapshot.revisionId}
+                    articleId={snapshot.id}
+                    title={check.title}
+                    maxLength={WECHAT_TITLE_MAX_LENGTH}
+                    disabled={pending || attempted || dirty || busy || !sameRevision}
+                    onApply={(title) => {
+                      if (pending || attempted || dirty || busy || !sameRevision) return;
+                      onAdoptTitle(title);
+                      setConfirmed(false);
+                      setOpen(false);
+                      onNotice('已采用 AI 标题。请保存为新修订，再存入微信草稿。');
+                    }}
+                  />
+                )}
                 {check.warnings.map((warning, index) => (
                   <Alert type="warning" showIcon message={warning} key={`warning-${index}`} />
                 ))}

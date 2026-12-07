@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { Article, ArticleInput, ArticlePreview } from '@tattoo/contracts';
+import type { AiGenerationInput, Article, ArticleInput, ArticlePreview } from '@tattoo/contracts';
 
 test.skip(process.env.TATTOO_E2E_TEST_MODE !== '1', '需要隔离的前端验证环境');
 
@@ -11,7 +11,7 @@ type WorkspaceFixture = {
 
 async function workspaceFixture(
   page: Page,
-  options: { loggedIn?: boolean; expireFirstSave?: boolean } = {},
+  options: { loggedIn?: boolean; expireFirstSave?: boolean; remoteWritesEnabled?: boolean } = {},
 ): Promise<WorkspaceFixture> {
   let loggedIn = options.loggedIn ?? true;
   let expireFirstSave = options.expireFirstSave ?? false;
@@ -30,7 +30,11 @@ async function workspaceFixture(
         });
         return;
       }
-      data = { id: 'ui-demo-admin', email: 'demo@example.com', remoteWritesEnabled: false };
+      data = {
+        id: 'ui-demo-admin',
+        email: 'demo@example.com',
+        remoteWritesEnabled: options.remoteWritesEnabled ?? false,
+      };
     } else if (path === '/api/v1/auth/login' && method === 'POST') {
       loggedIn = true;
       data = { id: 'ui-demo-admin', email: 'demo@example.com' };
@@ -141,6 +145,96 @@ async function createDraft(page: Page, title = '把灵感留在自己的工作�
     .getByRole('textbox', { name: '文章正文', exact: true })
     .fill('今天先写下一段完整的话。');
 }
+
+test('微信标题超限时可采用 AI 短标题并另存修订', async ({ page }) => {
+  const fixture = await workspaceFixture(page, { remoteWritesEnabled: true });
+  const original = '标题'.repeat(17);
+  const short = '读懂 Anthropic 与 OpenAI 的密码学联合声明';
+  const account = { id: 'wechat-test-account', name: '测试公众号' };
+  const requests: AiGenerationInput[] = [];
+  const candidates = ['长'.repeat(33), short];
+  await page.route('**/api/v1/accounts?*', (route) =>
+    route.fulfill({ json: { data: { items: [account], total: 1 } } }),
+  );
+  await page.route('**/api/v1/deliveries/check', async (route) => {
+    const saved = fixture.saved!;
+    const { revisionId } = route.request().postDataJSON();
+    expect(revisionId).toBe(saved.revisionId);
+    const problems = saved.title === original ? ['标题超出公众号限制'] : [];
+    await route.fulfill({
+      json: {
+        data: {
+          title: saved.title,
+          version: saved.version,
+          savedAt: saved.updatedAt,
+          revisionId,
+          account,
+          limitsVerified: true,
+          canSubmit: !problems.length,
+          problems,
+          warnings: [],
+        },
+      },
+    });
+  });
+  await page.route('**/api/v1/ai/jobs', async (route) => {
+    requests.push(route.request().postDataJSON() as AiGenerationInput);
+    await route.fulfill({ json: { data: { id: `title-${requests.length}` } } });
+  });
+  await page.route('**/api/v1/ai/jobs/title-*', async (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const text = candidates[Number(id.split('-').at(-1)) - 1];
+    await route.fulfill({
+      json: { data: { id, state: 'SUCCEEDED', result: { type: 'text', text } } },
+    });
+  });
+
+  await createDraft(page, original);
+  const save = page.getByRole('button', { name: '保存文章', exact: true });
+  await save.click();
+  await expect(page.getByRole('status')).toHaveText('已保存 · 修订 v1');
+
+  const dialog = page.getByRole('dialog', { name: '存入微信草稿', exact: true });
+  const open = async () => {
+    await page.getByRole('button', { name: '存入微信草稿', exact: true }).click();
+    await dialog.getByRole('combobox', { name: '目标公众号', exact: true }).click();
+    await page.getByRole('option', { name: account.name, exact: true }).click();
+  };
+  await open();
+  await expect(dialog.getByText('标题超出公众号限制')).toBeVisible();
+  await dialog.getByRole('checkbox').check();
+  const shorten = dialog.getByRole('button', { name: 'AI 缩短标题', exact: true });
+  const adopt = dialog.getByRole('button', { name: '采用标题', exact: true });
+  await shorten.click();
+  await expect(dialog.getByText('AI 未返回符合公众号限制的单行标题，请重新生成。')).toBeVisible();
+  await expect(adopt).toHaveCount(0);
+  await shorten.click();
+  await expect(dialog.getByText(short, { exact: true })).toBeVisible();
+  await adopt.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel('标题', { exact: true })).toHaveValue(short);
+  expect(fixture.writes).toHaveLength(1);
+  expect(fixture.saved?.title).toBe(original);
+  expect(requests).toHaveLength(2);
+  for (const request of requests) {
+    expect(request).toMatchObject({
+      articleId: fixture.saved?.id,
+      kind: 'REWRITE',
+      sourceText: original,
+    });
+  }
+  await save.click();
+  await expect(page.getByRole('status')).toHaveText('已保存 · 修订 v2');
+  expect(fixture.saved?.title).toBe(short);
+  expect(fixture.writes[1].document).toEqual(fixture.writes[0].document);
+  await open();
+  await expect(dialog.getByText('已保存修订通过本地投递检查', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked();
+  await expect(
+    dialog.getByRole('button', { name: '确认存入微信草稿', exact: true }),
+  ).toBeDisabled();
+  expect(fixture.unexpected).toEqual([]);
+});
 
 async function expectNoPageOverflow(page: Page) {
   expect(
