@@ -135,6 +135,10 @@
   padding: 1.25rem 0 0 calc(var(--label-col) + var(--field-gap));
   border-top: 1px solid var(--line);
 }
+.model-speech-sample {
+  order: 1;
+  width: 100%;
+}
 .model-editor-actions .model-remove {
   margin-inline-start: auto;
 }
@@ -176,5 +180,13 @@
   }
   .model-editor > .form-note {
     margin-inline-start: 0;
+  }
+}
+@media (max-width: 420px) {
+  .model-tab-title svg {
+    display: none;
+  }
+  .model-tab-state {
+    padding-inline-start: 0;
   }
 }

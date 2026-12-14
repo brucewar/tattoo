@@ -73,6 +73,88 @@ it('无口播的分镜不会留下半成品', async () => {
   }
 });
 
+it('语音模型失败时保留错误，不会改用本机旁白发布成片', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'tattoo-speech-failure-'));
+  try {
+    const inputs: string[] = [];
+    const destination = join(directory, '成片.mp4');
+    await expect(
+      renderDouyinVideo(
+        { title: '新口播', scenes: [{ narration: '我改好的开场白。', visual: '开场' }] },
+        destination,
+        {
+          speechProvider: {
+            async synthesize(text) {
+              inputs.push(text);
+              throw new Error('语音服务拒绝访问，请检查 API Key');
+            },
+          },
+        },
+      ),
+    ).rejects.toThrow('语音服务拒绝访问');
+    expect(inputs).toEqual(['我改好的开场白。']);
+    expect(await readdir(directory)).toEqual([]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.env.TATTOO_TEST_DOUYIN_RENDER !== '1')(
+  '逐句使用修改后的口播请求模型，按返回的 MP3 时长生成有声音轨和竖屏画面',
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tattoo-model-narration-'));
+    try {
+      const sample = execFileSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=550:duration=0.5',
+          '-f',
+          'mp3',
+          'pipe:1',
+        ],
+        { windowsHide: true },
+      );
+      const inputs: string[] = [];
+      const destination = join(directory, '成片.mp4');
+      await renderDouyinVideo(
+        {
+          title: '修改后的标题',
+          scenes: [
+            { narration: '第一镜改用这个开头。继续看！', visual: '新的首镜' },
+            { narration: '最后一句也改过了。', visual: '新的尾镜' },
+          ],
+        },
+        destination,
+        {
+          speechProvider: {
+            async synthesize(text) {
+              inputs.push(text);
+              return sample;
+            },
+          },
+        },
+      );
+      expect(inputs).toEqual(['第一镜改用这个开头。', '继续看！', '最后一句也改过了。']);
+      const [video, audio] = inspectStreams(destination);
+      expect(video).toMatchObject({ codec_name: 'h264', width: 720, height: 1280 });
+      expect(audio).toMatchObject({ codec_name: 'aac', channels: 1 });
+      expect(Number(audio.duration)).toBeGreaterThanOrEqual(1.45);
+      expect(Number(audio.duration)).toBeLessThan(1.9);
+      expect(Math.abs(Number(audio.duration) - Number(video.duration))).toBeLessThan(0.12);
+      expect(decodedSpeechPeak(destination)).toBeGreaterThan(500);
+      expect(await readdir(directory)).toEqual(['成片.mp4']);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
 it('动态模式始终要求每镜有本地生成视频，即使该镜也有文章图片', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'tattoo-motion-missing-'));
   try {

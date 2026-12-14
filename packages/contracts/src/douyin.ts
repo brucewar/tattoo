@@ -73,6 +73,8 @@ export type DouyinVideoProject = DouyinScript & {
   mode?: DouyinVideoMode;
   renderModelVersion?: number | null;
   videoModel?: { model: string; version: number } | null;
+  renderSpeechModelVersion?: number | null;
+  speechModel?: { model: string; voice: string; version: number } | null;
   clips?: (DouyinClip | null)[];
   updatedAt: string;
 };

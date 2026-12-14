@@ -2,6 +2,9 @@ import {
   Body,
   Controller,
   Delete,
+  Header,
+  HttpCode,
+  StreamableFile,
   Get,
   Param,
   ParseUUIDPipe,
@@ -28,7 +31,16 @@ export class AiController {
     return { data: await this.ai.saveModel(capability, body) };
   }
   @Delete('models/video') async removeVideoModel() {
-    return { data: await this.ai.removeVideoModel() };
+    return { data: await this.ai.removeMediaModel('video') };
+  }
+  @Delete('models/speech') async removeSpeechModel() {
+    return { data: await this.ai.removeMediaModel('speech') };
+  }
+  @Post('models/speech/preview')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async previewSpeech() {
+    return new StreamableFile(await this.ai.previewSpeech(), { type: 'audio/mpeg' });
   }
   @Post('jobs') async create(@Body() body: unknown) {
     return { data: await this.ai.createJob(body) };

@@ -79,3 +79,12 @@
 .douyin-sample-layout li p {
   margin-top: 6px;
 }
+
+.douyin-speech {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}

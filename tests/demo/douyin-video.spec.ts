@@ -58,7 +58,7 @@ test('直达链接自动打开样片，关闭后保留工作台和其他参数',
   await expect(dialog).toHaveCount(0);
 });
 
-test('演示可直达模型配置，方舟视频设置保护凭证', async ({ page }) => {
+test('演示可直达模型配置，视频和语音设置保护凭证', async ({ page }) => {
   await page.goto('./?demo=models');
   await expect(page.getByRole('heading', { name: '模型配置', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '视频模型', exact: true }).click();
@@ -69,4 +69,9 @@ test('演示可直达模型配置，方舟视频设置保护凭证', async ({ pa
   await expect(form.getByLabel('模型 ID 或推理接入点 ID')).toBeDisabled();
   await expect(form.getByRole('button', { name: '保存视频模型配置' })).toBeDisabled();
   await expect(form.getByRole('button', { name: /验证/ })).toHaveCount(0);
+  await page.getByRole('tab', { name: '语音模型', exact: true }).click();
+  const speech = page.getByRole('region', { name: '语音模型', exact: true });
+  await expect(speech.getByLabel('音色 ID')).toBeDisabled();
+  await expect(speech.getByLabel('API Key')).toBeDisabled();
+  await expect(speech.getByRole('button', { name: '生成试听' })).toBeDisabled();
 });

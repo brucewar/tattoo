@@ -1,11 +1,12 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { DouyinVideo } from '@prisma/client';
+import type { DouyinVideo, Prisma } from '@prisma/client';
 import {
   douyinClipRequest,
   douyinEditRequest,
@@ -22,7 +23,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { parseGeneratedStoryboard } from '../ai/provider';
+import { AiProviderError, parseGeneratedStoryboard } from '../ai/provider';
 import { AiService } from '../ai/service';
 import { AssetsService } from '../assets/service';
 import type { Config } from '../config';
@@ -47,10 +48,18 @@ function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.output<T> {
   return result.data;
 }
 
+function configuredSpeechModel(db: Prisma.TransactionClient) {
+  return db.aiModel.findFirst({
+    where: { capability: 'speech', configured: true },
+    select: { model: true, voice: true, version: true },
+  });
+}
+
 function present(
   row: DouyinVideo,
   articleId: string,
   videoModel: DouyinVideoProject['videoModel'],
+  speechModel: DouyinVideoProject['speechModel'],
   clips: (DouyinClip | null)[],
 ): DouyinVideoProject {
   const url =
@@ -69,6 +78,8 @@ function present(
     mode: row.mode === 'ai' ? 'ai' : 'local',
     renderModelVersion: row.videoModelVersion,
     videoModel,
+    renderSpeechModelVersion: row.speechModelVersion,
+    speechModel,
     clips,
     previewUrl: url,
     downloadUrl: url ? url + '?download=1' : null,
@@ -91,7 +102,10 @@ export class DouyinVideoService {
   }
 
   private async present(row: DouyinVideo, articleId: string) {
-    const model = await configuredVideoModel(this.db);
+    const [model, speechModel] = await Promise.all([
+      configuredVideoModel(this.db),
+      configuredSpeechModel(this.db),
+    ]);
     const scenes = row.scenes as DouyinScene[];
     const clips = model
       ? await clipsFor(this.db, row.id, scenes, model.version)
@@ -101,6 +115,7 @@ export class DouyinVideoService {
       row,
       articleId,
       model,
+      speechModel,
       clips.map(
         (clip) =>
           clip && {
@@ -226,10 +241,14 @@ export class DouyinVideoService {
       if (!['DRAFT', 'RENDER_FAILED', 'READY'].includes(row.state))
         throw new ConflictException('请先生成并保存口播分镜');
       const model = mode === 'ai' ? await requireVideoModel(tx) : null;
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock_shared(hashtextextended('tattoo-ai-model:speech', 0))`;
+      const speechModel = await configuredSpeechModel(tx);
+      const speechModelVersion = speechModel?.version ?? null;
       if (
         row.state === 'READY' &&
         row.mode === mode &&
-        row.videoModelVersion === (model?.version ?? null)
+        row.videoModelVersion === (model?.version ?? null) &&
+        row.speechModelVersion === speechModelVersion
       )
         return row;
       if (model) {
@@ -245,6 +264,7 @@ export class DouyinVideoService {
           state: 'RENDER_PENDING',
           mode,
           videoModelVersion: model?.version ?? null,
+          speechModelVersion,
           renderId: randomUUID(),
           renderCheckAt: new Date(),
           error: null,
@@ -402,6 +422,12 @@ export class DouyinVideoService {
       }
       await mkdir(this.directory, { recursive: true });
       await assertActive();
+      const speechProvider =
+        row.speechModelVersion === null
+          ? null
+          : await this.ai.speechProvider(row.speechModelVersion);
+      if (row.speechModelVersion !== null && !speechProvider)
+        throw new DouyinRenderError('语音模型配置已移除，请确认配音设置后重新生成。');
       await renderDouyinVideo(
         {
           title: script.title,
@@ -411,6 +437,7 @@ export class DouyinVideoService {
         output,
         {
           signal: controller.signal,
+          speechProvider,
         },
       );
       await assertActive();
@@ -428,7 +455,9 @@ export class DouyinVideoService {
         await rm(this.filePath(row.artifactId), { force: true }).catch(() => undefined);
     } catch (error) {
       const message =
-        error instanceof DouyinRenderError
+        error instanceof DouyinRenderError ||
+        error instanceof AiProviderError ||
+        error instanceof HttpException
           ? error.message
           : '生成视频失败。请检查源稿配图、可用磁盘空间和 Worker 的语音与 FFmpeg 依赖后重试。';
       const failed = await this.db.douyinVideo.updateMany({

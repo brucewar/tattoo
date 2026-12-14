@@ -32,6 +32,7 @@ test('旧稿可补画面提示词，单镜轮询保留未保存的口播，整�
     updatedAt: article.updatedAt,
     mode: 'local',
     videoModel: { model: 'fixture-seedance', version: 1 },
+    speechModel: { model: 'fixture-speech', voice: 'fixture-voice', version: 2 },
     clips: [null, null],
     scenes: [
       { narration: '夜色降临。', visual: '夜空' },
@@ -121,6 +122,7 @@ test('旧稿可补画面提示词，单镜轮询保留未保存的口播，整�
   await page.getByRole('button', { name: '制作抖音视频', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: '制作抖音视频' });
   await sheet.getByRole('radio', { name: 'AI 动态画面' }).check();
+  await expect(sheet.getByText('配音模型 fixture-speech · 音色 fixture-voice')).toBeVisible();
   const first = sheet.getByRole('group', { name: '分镜 1', exact: true });
   const second = sheet.getByRole('group', { name: '分镜 2', exact: true });
   await expect(first.getByRole('button', { name: '生成此镜' })).toBeDisabled();
@@ -185,6 +187,7 @@ test('旧稿可补画面提示词，单镜轮询保留未保存的口播，整�
   finishWithUpdatedModel = true;
   await expect(sheet.getByLabel('抖音视频预览')).toHaveAttribute('src', '/fixture/old-final.mp4');
   await expect(sheet.getByText(/当前视频模型配置已更新/)).toBeVisible();
+  await expect(sheet.getByText(/配音设置已更改/)).toBeVisible();
   await sheet.getByRole('button', { name: '生成 AI 动态视频', exact: true }).click();
   await expect(sheet.getByText('视频已加入制作队列…')).toBeVisible();
   expect(writes.at(-1)).toEqual({ path: base + '/render', body: { version: 4, mode: 'ai' } });

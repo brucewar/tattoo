@@ -27,6 +27,7 @@ export const protocolLabels: Record<AiProtocol, string> = {
   responses: 'Responses',
   'anthropic-messages': 'Anthropic Messages',
   'images-generations': 'Images Generations',
+  'audio-speech': 'OpenAI 兼容语音合成',
   'ark-video': '火山方舟 Seedance',
 };
 

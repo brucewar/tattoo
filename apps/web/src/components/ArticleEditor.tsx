@@ -571,7 +571,7 @@ export function ArticleEditor({
         <DouyinVideo
           article={article}
           articleDirty={dirty}
-          onConfigureModels={() => onConfigureModels('video')}
+          onConfigureModels={onConfigureModels}
           opener={videoOpener}
           onDirtyChange={setVideoDirty}
           onClose={() => setVideoOpen(false)}

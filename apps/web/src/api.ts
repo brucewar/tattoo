@@ -12,6 +12,14 @@ export class ApiError extends Error {
 type RequestOptions = RequestInit & { timeoutMs?: number };
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return request<T>(path, options);
+}
+
+export function apiBlob(path: string, options: RequestOptions): Promise<Blob> {
+  return request<Blob>(path, options, true);
+}
+
+async function request<T>(path: string, options: RequestOptions, binary = false): Promise<T> {
   if (import.meta.env.MODE === 'demo') {
     const { demoApi } = await import('./demo/api');
     options.signal?.throwIfAborted();
@@ -34,6 +42,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       credentials: 'same-origin',
       signal: controller.signal,
     });
+    if (response.ok && binary) return (await response.blob()) as T;
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
       if (

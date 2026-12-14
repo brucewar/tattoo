@@ -36,7 +36,7 @@ export function DouyinVideo({
   article: Article;
   articleDirty: boolean;
   opener: RefObject<HTMLElement | null>;
-  onConfigureModels: () => void;
+  onConfigureModels: (capability: 'video' | 'speech') => void;
   onClose: () => void;
   onDirtyChange: (value: boolean) => void;
 }) {
@@ -94,7 +94,7 @@ function VideoPanel({
 }: {
   articleId: string;
   revisionId: string;
-  onConfigureModels: () => void;
+  onConfigureModels: (capability: 'video' | 'speech') => void;
   onDirtyChange: (value: boolean) => void;
   onSubmitting: (value: boolean) => void;
 }) {
@@ -295,8 +295,12 @@ function VideoPanel({
   const modelChanged = Boolean(
     aiMode && project?.videoModel && project.renderModelVersion !== project.videoModel.version,
   );
+  const speechChanged =
+    (project?.renderSpeechModelVersion ?? null) !== (project?.speechModel?.version ?? null);
   const currentVideoReady =
-    ready && (!aiMode || (!modelChanged && clips.every((clip) => clip?.state === 'READY')));
+    ready &&
+    !speechChanged &&
+    (!aiMode || (!modelChanged && clips.every((clip) => clip?.state === 'READY')));
   return (
     <div className="douyin-panel">
       {loading && <p role="status">正在读取视频任务…</p>}
@@ -357,6 +361,9 @@ function VideoPanel({
             <p className="form-note">
               这里预览的是上次生成的成片。当前视频模型配置已更新，可用新配置重新生成。
             </p>
+          )}
+          {speechChanged && (
+            <p className="form-note">配音设置已更改。重新生成视频即可使用当前音色。</p>
           )}
           <video
             key={`${project.version}-${previewAttempt}`}
@@ -425,6 +432,21 @@ function VideoPanel({
               ? '口播稿用于配音和字幕。请为每镜描述主体、动作与镜头变化，视频模型会据此生成动态画面。'
               : '口播稿用于配音和字幕，画面文案会显示在镜头中。画面优先采用修订封面，再依次使用正文配图；无配图时使用文字卡片。'}
           </p>
+          <div className="douyin-speech">
+            <span>
+              {project.speechModel
+                ? `配音模型 ${project.speechModel.model} · 音色 ${project.speechModel.voice}`
+                : '当前使用内置配音'}
+            </span>
+            <Button
+              size="small"
+              type="link"
+              disabled={locked}
+              onClick={() => onConfigureModels('speech')}
+            >
+              配置语音模型
+            </Button>
+          </div>
           {aiMode &&
             (project.videoModel ? (
               <p className="form-note">
@@ -436,7 +458,7 @@ function VideoPanel({
                 type="info"
                 message="生成动态镜头需要配置有调用权限的视频模型和方舟 API Key。"
                 action={
-                  <Button size="small" onClick={onConfigureModels}>
+                  <Button size="small" onClick={() => onConfigureModels('video')}>
                     前往模型配置
                   </Button>
                 }

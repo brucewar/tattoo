@@ -29,6 +29,7 @@ enum AiCapability {
   text
   image
   video
+  speech
 }
 
 enum GenerationKind {
@@ -72,6 +73,7 @@ model AiModel {
   model               String
   apiKeyEncrypted     String
   version             Int             @default(1)
+  voice               String          @default("")
   imageSize           String          @default("")
   imageResponseFormat String          @default("auto")
   anthropicMaxTokens  Int             @default(4096)
@@ -423,6 +425,7 @@ model DouyinVideo {
   scenes      Json             @default("[]")
   mode             String       @default("local")
   videoModelVersion Int?
+  speechModelVersion Int?
   renderCheckAt    DateTime     @default(now())
   clips            DouyinClip[]
   renderId    String?          @db.Uuid

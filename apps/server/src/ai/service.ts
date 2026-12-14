@@ -23,6 +23,7 @@ import {
 } from '@tattoo/contracts';
 import { Database } from '../database';
 import type { Config } from '../config';
+import { SpeechProvider } from './speech-provider';
 import { ArkVideoProvider } from './video-provider';
 import { SecretBox } from '../security';
 import { AssetsService } from '../assets/assets.module';
@@ -59,7 +60,7 @@ export class AiService {
 
   private async publicModel(model: AiModel): Promise<AiModelConfig> {
     const verification =
-      model.capability === 'video'
+      model.capability === 'video' || model.capability === 'speech'
         ? null
         : await this.database.generationJob.findFirst({
             where: {
@@ -75,6 +76,7 @@ export class AiService {
       baseUrl: model.baseUrl,
       model: model.model,
       hasApiKey: Boolean(model.apiKeyEncrypted),
+      ...(model.capability === 'speech' ? { voice: model.voice } : {}),
       version: model.version,
       imageSize: model.imageSize,
       imageResponseFormat: model.imageResponseFormat as AiModelConfig['imageResponseFormat'],
@@ -93,7 +95,7 @@ export class AiService {
 
   async listModels(): Promise<AiModels> {
     const models = await this.database.aiModel.findMany({ where: { configured: true } });
-    const result: AiModels = { text: null, image: null, video: null };
+    const result: AiModels = { text: null, image: null, video: null, speech: null };
     for (const model of models) result[model.capability] = await this.publicModel(model);
     return result;
   }
@@ -105,10 +107,13 @@ export class AiService {
       text: aiTextProtocols,
       image: ['images-generations'],
       video: ['ark-video'],
+      speech: ['audio-speech'],
     } as const;
     const protocol = input.protocol ?? protocols[selected][0];
     if (!(protocols[selected] as readonly string[]).includes(protocol))
-      throw new BadRequestException('所选协议不支持这项模型能力，请分别配置文本、图片与视频模型');
+      throw new BadRequestException('所选协议不支持这项模型能力');
+    if (selected === 'speech' && !input.voice)
+      throw new BadRequestException('请填写语音模型的音色名称');
     if (input.clearApiKey && input.apiKey)
       throw new BadRequestException('清除密钥和设置新密钥不能同时执行');
     let baseUrl: string;
@@ -142,6 +147,7 @@ export class AiService {
         protocol,
         baseUrl,
         model: input.model,
+        voice: selected === 'speech' ? input.voice! : '',
         imageSize: selected === 'image' ? input.imageSize : '',
         imageResponseFormat: selected === 'image' ? input.imageResponseFormat : 'auto',
         anthropicMaxTokens: protocol === 'anthropic-messages' ? input.anthropicMaxTokens : 4096,
@@ -160,13 +166,14 @@ export class AiService {
         existing.baseUrl === fields.baseUrl &&
         existing.model === fields.model &&
         existing.protocol === fields.protocol &&
+        existing.voice === fields.voice &&
         existing.anthropicMaxTokens === fields.anthropicMaxTokens &&
         existing.imageSize === fields.imageSize &&
         existing.imageResponseFormat === fields.imageResponseFormat
       )
         return existing;
-      if (selected === 'video' && existing?.configured)
-        await this.checkVideoIdle(tx, existing.version);
+      if (existing?.configured && (selected === 'video' || selected === 'speech'))
+        await this.checkMediaModelIdle(tx, selected, existing.version);
       const apiKeyEncrypted = input.clearApiKey
         ? ''
         : input.apiKey
@@ -182,7 +189,19 @@ export class AiService {
     return this.publicModel(model);
   }
 
-  private async checkVideoIdle(tx: Prisma.TransactionClient, version: number) {
+  private async checkMediaModelIdle(
+    tx: Prisma.TransactionClient,
+    capability: 'video' | 'speech',
+    version: number,
+  ) {
+    if (capability === 'speech') {
+      const active = await tx.douyinVideo.findFirst({
+        where: { speechModelVersion: version, state: { in: ['RENDER_PENDING', 'RENDERING'] } },
+        select: { id: true },
+      });
+      if (active) throw new ConflictException('该音色正在用于视频制作，完成后可更换或移除配置');
+      return;
+    }
     const active = await tx.douyinClip.findFirst({
       where: {
         modelVersion: version,
@@ -193,16 +212,17 @@ export class AiService {
     if (active) throw new ConflictException('该视频模型有镜头正在生成，完成后可更换或移除配置');
   }
 
-  async removeVideoModel(): Promise<null> {
+  async removeMediaModel(capability: 'video' | 'speech'): Promise<null> {
     // Preserve the version counter so queued scenes can never use a newly created credential.
     await this.database.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('tattoo-ai-model:video', 0))`;
-      const existing = await tx.aiModel.findUnique({ where: { capability: 'video' } });
-      if (existing?.configured) await this.checkVideoIdle(tx, existing.version);
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${'tattoo-ai-model:' + capability}, 0))`;
+      const existing = await tx.aiModel.findUnique({ where: { capability } });
+      if (existing?.configured) await this.checkMediaModelIdle(tx, capability, existing.version);
       await tx.aiModel.updateMany({
-        where: { capability: 'video', configured: true },
+        where: { capability, configured: true },
         data: {
           configured: false,
+          voice: '',
           baseUrl: '',
           model: '',
           apiKeyEncrypted: '',
@@ -226,6 +246,30 @@ export class AiService {
       config.version,
       this.secrets.decrypt(config.apiKeyEncrypted),
     );
+  }
+
+  async speechProvider(expectedVersion?: number): Promise<SpeechProvider | null> {
+    const model = await this.database.aiModel.findUnique({ where: { capability: 'speech' } });
+    if (expectedVersion !== undefined && (!model?.configured || model.version !== expectedVersion))
+      throw new ConflictException('语音模型配置已更改，请确认音色后重新生成视频');
+    if (!model?.configured) return null;
+    return new SpeechProvider(
+      model.baseUrl,
+      model.model,
+      model.voice,
+      model.apiKeyEncrypted ? this.secrets.decrypt(model.apiKeyEncrypted) : '',
+    );
+  }
+
+  async previewSpeech(): Promise<Buffer> {
+    const provider = await this.speechProvider();
+    if (!provider) throw new BadRequestException('请先保存语音模型和音色');
+    try {
+      return await provider.synthesize('你好，这是 Tattoo 的中文配音试听。');
+    } catch (error) {
+      if (error instanceof AiProviderError) throw new BadRequestException(error.message);
+      throw error;
+    }
   }
 
   private publicJob(job: GenerationJob): AiGenerationJob {

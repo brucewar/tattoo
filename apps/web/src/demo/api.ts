@@ -108,6 +108,7 @@ function toRevision(article: Article): Revision {
 }
 
 const models: AiModels = {
+  speech: null,
   video: null,
   text: {
     capability: 'text',

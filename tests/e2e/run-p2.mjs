@@ -39,6 +39,8 @@ const logs = new Map();
 const calls = { token: 0, count: 0, cover: 0, body: 0, draft: 0 };
 const draftPayloads = [];
 const zhihuArticles = [];
+const speechRequests = [];
+let speechSample;
 let nextDraftMode = 'success';
 const unexpected = [];
 const executeFile = promisify(execFile);
@@ -236,6 +238,41 @@ try {
     for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
     const body = Buffer.concat(chunks);
     outgoing.setHeader('Content-Type', 'application/json');
+    if (pathname === '/__tattoo_speech_audit' && incoming.method === 'GET') {
+      outgoing.end(JSON.stringify(speechRequests));
+      return;
+    }
+    if (pathname === '/v1/audio/speech' && incoming.method === 'POST') {
+      const { input, model, voice, response_format } = JSON.parse(body.toString('utf8'));
+      speechRequests.push({ input, model, voice, response_format });
+      try {
+        // A recognizable, non-silent MP3 exercises the same decoder as provider audio.
+        speechSample ??= (
+          await executeFile(
+            'ffmpeg',
+            [
+              '-nostdin',
+              '-v',
+              'error',
+              '-f',
+              'lavfi',
+              '-i',
+              'sine=frequency=440:duration=1.2',
+              '-f',
+              'mp3',
+              'pipe:1',
+            ],
+            { encoding: 'buffer', windowsHide: true },
+          )
+        ).stdout;
+        outgoing.setHeader('Content-Type', 'audio/mpeg');
+        outgoing.end(speechSample);
+      } catch {
+        outgoing.writeHead(500);
+        outgoing.end('Failed to generate the test MP3');
+      }
+      return;
+    }
     if (await aiMock.handle(incoming, outgoing, pathname, body)) return;
     if (await sourcesMock.handle(incoming, outgoing, pathname, body)) return;
     if (pathname === '/__zhihu/openapi/media/uploads' && incoming.method === 'POST') {

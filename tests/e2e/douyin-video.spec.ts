@@ -4,15 +4,23 @@ import sharp from 'sharp';
 
 test.skip(!process.env.TATTOO_E2E_AI_BASE_URL, '需要隔离的 API、Worker、模型接口和媒体依赖');
 
-test('用保存的文章生成分镜，修改后预览并下载同一份有声竖屏成片', async ({ page }, info) => {
-  test.setTimeout(180000);
+test.describe.configure({ timeout: 420000 });
+
+test('用保存的文章生成分镜，修改后预览并下载同一份有声竖屏成片', async ({
+  page,
+  baseURL,
+}, info) => {
+  const headers = { Origin: new URL(baseURL!).origin, 'X-Tattoo-Request': '1' };
+  const login = await page.request.post('/api/v1/auth/login', {
+    headers,
+    data: { email: process.env.TATTOO_E2E_EMAIL, password: process.env.TATTOO_E2E_PASSWORD },
+    timeout: 90000,
+  });
+  expect(login.ok(), login.ok() ? undefined : await login.text()).toBe(true);
   await page.goto('/');
-  await page.getByLabel('管理员邮箱', { exact: true }).fill(process.env.TATTOO_E2E_EMAIL!);
-  await page.getByLabel('密码', { exact: true }).fill(process.env.TATTOO_E2E_PASSWORD!);
-  await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(page.getByRole('heading', { name: '内容', exact: true })).toBeVisible();
   const model = await page.request.put('/api/v1/ai/models/text', {
-    headers: { Origin: new URL(page.url()).origin, 'X-Tattoo-Request': '1' },
+    headers,
     data: {
       protocol: 'chat-completions',
       baseUrl: process.env.TATTOO_E2E_AI_BASE_URL,
@@ -20,6 +28,32 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
     },
   });
   expect(model.ok(), await model.text()).toBe(true);
+  const speechAuditOrigin =
+    process.env.TATTOO_E2E_TEST_MODE === '1' ? process.env.TATTOO_E2E_AI_CONTROL_URL : undefined;
+  const speechConfig = '/api/v1/ai/models/speech';
+  if (speechAuditOrigin) {
+    await page.getByRole('button', { name: '模型配置', exact: true }).click();
+    await page.getByRole('tab', { name: '语音模型' }).click();
+    const voice = page.getByRole('region', { name: '语音模型', exact: true });
+    await voice.getByLabel('服务地址').fill(process.env.TATTOO_E2E_AI_BASE_URL!);
+    await voice.getByLabel('模型名称').fill('test-narrator');
+    await voice.getByLabel('音色 ID').fill('test-mandarin');
+    await voice.getByRole('button', { name: '保存语音模型配置' }).click();
+    const [sample] = await Promise.all([
+      page.waitForResponse(
+        (response) => new URL(response.url()).pathname === speechConfig + '/preview',
+        { timeout: 130000 },
+      ),
+      voice.getByRole('button', { name: '生成试听' }).click(),
+    ]);
+    expect(sample.status(), sample.ok() ? undefined : await sample.text()).toBe(200);
+    expect(sample.headers()['content-type']).toContain('audio/mpeg');
+    const audio = voice.getByLabel('语音模型试听');
+    await expect
+      .poll(() => audio.evaluate((el: HTMLAudioElement) => el.duration))
+      .toBeGreaterThan(0);
+    await page.getByRole('button', { name: '内容', exact: true }).click();
+  }
 
   await page.getByRole('button', { name: '新建文章', exact: true }).click();
   await page.getByLabel('标题', { exact: true }).fill('拍月亮时，先调暗一点');
@@ -53,7 +87,8 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
   await sheet.getByLabel('视频标题').fill('拍清月亮的两个动作');
   await first.getByLabel('口播稿').fill(narration);
   await first.getByLabel('画面文案').fill(visual);
-  await second.getByLabel('口播稿').fill('把曝光慢慢调低，看到月面的明暗变化，再稳稳按下快门。');
+  const secondNarration = '把曝光慢慢调低，看到月面的明暗变化，再稳稳按下快门。';
+  await second.getByLabel('口播稿').fill(secondNarration);
   await second.getByLabel('画面文案').fill('调低曝光，再按快门');
   await sheet.getByRole('button', { name: '保存脚本', exact: true }).click();
   await expect(sheet.getByText('脚本已保存。')).toBeVisible();
@@ -63,7 +98,7 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
   await expect(first.getByLabel('画面文案')).toHaveValue(visual);
   await sheet.getByRole('button', { name: '生成视频', exact: true }).click();
   const video = sheet.locator('video');
-  await expect(video).toBeVisible({ timeout: 110000 });
+  await expect(video).toBeVisible({ timeout: 180000 });
   const media = await video.evaluate(async (el) => {
     el.muted = true;
     await el.play();
@@ -86,4 +121,29 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
   const file = info.outputPath('moon.mp4');
   await download.saveAs(file);
   expect((await readFile(file)).equals(await preview.body())).toBe(true);
+  if (speechAuditOrigin) {
+    const audit = await page.request.get(new URL('/__tattoo_speech_audit', speechAuditOrigin).href);
+    expect(audit.ok()).toBe(true);
+    const calls = (await audit.json()) as {
+      input: string;
+      model: string;
+      voice: string;
+      response_format: string;
+    }[];
+    expect(calls[0]?.input).toContain('试听');
+    expect(
+      calls
+        .slice(1)
+        .map((call) => call.input)
+        .join(''),
+    ).toBe(narration + secondNarration);
+    for (const call of calls) {
+      expect(call).toMatchObject({
+        model: 'test-narrator',
+        voice: 'test-mandarin',
+        response_format: 'mp3',
+      });
+    }
+    expect((await page.request.delete(speechConfig, { headers })).ok()).toBe(true);
+  }
 });

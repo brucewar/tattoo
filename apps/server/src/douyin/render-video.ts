@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import type { SpeechProvider } from '../ai/speech-provider';
 
 const execute = promisify(execFile);
 const fps = 24;
@@ -45,7 +46,13 @@ const windowsSpeechScript = [
   'input.Close',
 ].join('\r\n');
 
-async function run(command: string, args: string[], cwd: string, signal?: AbortSignal) {
+async function run(
+  command: string,
+  args: string[],
+  cwd: string,
+  signal?: AbortSignal,
+  failureMessage?: string,
+) {
   try {
     const result = await execute(command, args, {
       cwd,
@@ -71,7 +78,8 @@ async function run(command: string, args: string[], cwd: string, signal?: AbortS
       );
     }
     throw new DouyinRenderError(
-      `视频生成失败（${command}）。请检查 Worker 的语音和视频依赖，以及分镜素材。`,
+      failureMessage ??
+        `视频生成失败（${command}）。请检查 Worker 的语音和视频依赖，以及分镜素材。`,
       { cause: error },
     );
   }
@@ -132,7 +140,7 @@ function clock(seconds: number) {
   return `${Math.floor(ticks / 360000)}:${pad(Math.floor(ticks / 6000) % 60)}:${pad(Math.floor(ticks / 100) % 60)}.${pad(ticks % 100)}`;
 }
 
-// Both speech engines produce PCM WAV. RIFF chunks can include LIST or fact before
+// All narration is stored as PCM WAV. RIFF chunks can include LIST or fact before
 // data, so read the actual chunk sizes instead of assuming a 44-byte header.
 async function speechDuration(path: string) {
   const wave = await readFile(path);
@@ -346,7 +354,10 @@ async function checkMotionScene(
 export async function renderDouyinVideo(
   project: { title: string; scenes: RenderScene[]; visualMode?: 'motion' | 'still' },
   outputPath: string,
-  { signal }: { signal?: AbortSignal } = {},
+  {
+    signal,
+    speechProvider,
+  }: { signal?: AbortSignal; speechProvider?: Pick<SpeechProvider, 'synthesize'> | null } = {},
 ) {
   if (!project.scenes.length) throw new DouyinRenderError('请先填写分镜。');
   const destination = resolve(outputPath);
@@ -366,7 +377,7 @@ export async function renderDouyinVideo(
         await checkMotionScene(scene, index, work, signal);
       }
     }
-    const useWindowsVoice = process.platform === 'win32';
+    const useWindowsVoice = !speechProvider && process.platform === 'win32';
     if (useWindowsVoice) await writeFile(join(work, 'speech.vbs'), windowsSpeechScript);
     for (const [index, scene] of project.scenes.entries()) {
       signal?.throwIfAborted();
@@ -376,8 +387,40 @@ export async function renderDouyinVideo(
       let duration = 0;
       for (const phrase of phrases) {
         const audio = `speech-${audioFiles.length}.wav`;
-        // A text file keeps user-editable content out of command arguments and shell syntax.
-        if (useWindowsVoice) {
+        if (speechProvider) {
+          const mp3 = await speechProvider.synthesize(phrase, signal);
+          await writeFile(join(work, 'narration.mp3'), mp3);
+          // Decode only MP3 and normalize every phrase before measuring durations and concatenating.
+          await run(
+            'ffmpeg',
+            [
+              '-nostdin',
+              '-v',
+              'error',
+              '-xerror',
+              '-abort_on',
+              'empty_output',
+              '-protocol_whitelist',
+              'file',
+              '-f',
+              'mp3',
+              '-i',
+              'narration.mp3',
+              '-map',
+              '0:a:0',
+              '-ac',
+              '1',
+              '-ar',
+              '24000',
+              '-c:a',
+              'pcm_s16le',
+              audio,
+            ],
+            work,
+            signal,
+            '语音模型返回的 MP3 无法解码，请检查语音服务后重试。',
+          );
+        } else if (useWindowsVoice) {
           await writeFile(join(work, 'narration.txt'), '\ufeff' + phrase, 'utf16le');
           await run('cscript.exe', ['//NoLogo', '//B', 'speech.vbs', audio], work, signal);
         } else {

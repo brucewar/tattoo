@@ -30,7 +30,7 @@ async function workspace(page: Page, options: { failReads?: string[] } = {}) {
     updatedAt: '2026-11-28T00:00:00.000Z',
     lastValidation: null,
   };
-  const models: AiModels = { text: initialText, image: null, video: null };
+  const models: AiModels = { text: initialText, image: null, video: null, speech: null };
   let searchConfig: SourceSearchConfig = {
     baseUrl: 'https://search.example.com',
     hasApiKey: true,
@@ -60,14 +60,10 @@ async function workspace(page: Page, options: { failReads?: string[] } = {}) {
         data = { items: feeds, total: feeds.length, page: 1, pageSize: 5 };
       else if (['/articles', '/ai/jobs', '/sources', '/sources/jobs', '/deliveries'].includes(path))
         data = { items: [], total: 0, page: 1, pageSize: 20 };
-    } else if (method === 'PUT' && /^\/ai\/models\/(text|image|video)$/.test(path)) {
+    } else if (method === 'PUT' && /^\/ai\/models\/(text|image|video|speech)$/.test(path)) {
       const body = request.postDataJSON() as AiModelInput;
       writes.push({ path, body });
-      const capability = path.endsWith('/text')
-        ? 'text'
-        : path.endsWith('/video')
-          ? 'video'
-          : 'image';
+      const capability = path.split('/').at(-1) as keyof AiModels;
       const current = models[capability];
       const { apiKey, clearApiKey, ...input } = body;
       const next: AiModelConfig = {
@@ -81,9 +77,9 @@ async function workspace(page: Page, options: { failReads?: string[] } = {}) {
       // The real API returns only hasApiKey, never API key plaintext.
       models[capability] = next;
       data = next;
-    } else if (method === 'DELETE' && path === '/ai/models/video') {
+    } else if (method === 'DELETE' && ['/ai/models/video', '/ai/models/speech'].includes(path)) {
       writes.push({ path, body: {} });
-      models.video = null;
+      models[path.endsWith('/speech') ? 'speech' : 'video'] = null;
       data = null;
     } else if (method === 'POST' && path === '/accounts') {
       const body = request.postDataJSON() as Record<string, string>;
@@ -139,14 +135,14 @@ async function select(page: Page, control: Locator, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
-test('窄屏可切换三种模型，方舟凭证可独立保存和移除', async ({ page }) => {
+test('窄屏可切换四种模型，方舟凭证可独立保存和移除', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = await workspace(page);
   await page.getByRole('button', { name: '打开导航', exact: true }).click();
   await page.getByRole('button', { name: '模型配置', exact: true }).click();
   const tabs = page.getByRole('tablist');
-  await expect(tabs.getByRole('tab')).toHaveCount(3);
-  for (const name of ['文本模型', '图片模型', '视频模型']) {
+  await expect(tabs.getByRole('tab')).toHaveCount(4);
+  for (const name of ['文本模型', '图片模型', '语音模型', '视频模型']) {
     const tab = tabs.getByRole('tab', { name, exact: true });
     await expect(tab).toBeInViewport({ ratio: 1 });
     await tab.click();
@@ -183,6 +179,58 @@ test('窄屏可切换三种模型，方舟凭证可独立保存和移除', async
     tabs.getByRole('tab', { name: '视频模型', exact: true }),
   ).toHaveAccessibleDescription('缺少密钥');
   expect(fixture.writes.map((item) => item.path)).toEqual(Array(4).fill('/ai/models/video'));
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test('语音模型保存后可试听，修改中的音色必须先保存', async ({ page }) => {
+  const fixture = await workspace(page);
+  let previewCount = 0;
+  await page.route('**/api/v1/ai/models/speech/preview', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().headers()['x-tattoo-request']).toBe('1');
+    previewCount++;
+    if (previewCount === 1) {
+      return route.fulfill({ status: 502, json: { error: { message: '语音服务暂时不可用' } } });
+    }
+    // Five silent MPEG-1 Layer III frames, 128 kbps at 44.1 kHz.
+    const frame = Buffer.alloc(417);
+    frame.set([0xff, 0xfb, 0x90, 0xc0]);
+    return route.fulfill({ contentType: 'audio/mpeg', body: Buffer.concat(Array(5).fill(frame)) });
+  });
+  await page.getByRole('button', { name: '模型配置', exact: true }).click();
+  await page.getByRole('tab', { name: '语音模型' }).click();
+  const panel = page.getByRole('region', { name: '语音模型', exact: true });
+  const preview = panel.getByRole('button', { name: '生成试听' });
+  const save = panel.getByRole('button', { name: '保存语音模型配置' });
+  await expect(preview).toBeDisabled();
+  await panel.getByLabel('服务地址').fill('https://speech.example.com/v1');
+  await expect(panel.locator('.endpoint-preview')).toContainText('/v1/audio/speech');
+  await panel.getByLabel('模型名称').fill('narrator');
+  await panel.getByLabel('音色 ID').fill('voice-a');
+  await save.click();
+  await expect(preview).toBeEnabled();
+  expect(fixture.writes[0]?.body).toMatchObject({
+    model: 'narrator',
+    voice: 'voice-a',
+    protocol: 'audio-speech',
+  });
+  expect(fixture.writes[0]?.body).not.toHaveProperty('apiKey');
+  await preview.click();
+  await expect(panel.getByRole('alert')).toContainText('语音服务暂时不可用');
+  await preview.click();
+  const audio = panel.getByLabel('语音模型试听');
+  await expect(audio).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.duration)).toBeGreaterThan(0);
+  await panel.getByLabel('音色 ID').fill('voice-b');
+  await expect(preview).toBeDisabled();
+  await expect(audio).toHaveCount(0);
+  page.once('dialog', (dialog) => dialog.accept());
+  await panel.getByRole('button', { name: '移除语音模型' }).click();
+  await expect(panel.getByText('未配置', { exact: true })).toBeVisible();
+  expect(fixture.writes.map((write) => write.path)).toEqual([
+    '/ai/models/speech',
+    '/ai/models/speech',
+  ]);
   expect(fixture.unexpected).toEqual([]);
 });
 

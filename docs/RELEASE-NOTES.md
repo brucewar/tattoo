@@ -2,6 +2,16 @@
 
 [文档首页](README.md) · [部署指南](DEPLOYMENT.md) · [运行维护](OPERATIONS.md)
 
+## 0.1.0-rc.5 · 2026-12-14
+
+候选镜像为 `ghcr.io/brucewar/tattoo:0.1.0-rc.5`，平台为 `linux/amd64`。镜像摘要与发布状态见[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.5)。
+
+- **抖音视频**。从文章修订生成可编辑的口播稿和分镜。画面可使用文章配图或方舟 Seedance 动态镜头，成片支持预览和下载带字幕的竖屏 MP4。
+- **语音模型**。抖音配音支持兼容 OpenAI Audio Speech 的语音服务。可单独配置模型和音色、在线试听，改好口播稿后再生成成片。使用远程语音服务时，NAS 无需安装中文语音包。
+- **模型配置**。文本、图片、视频和语音使用各自的标签页。公众号草稿支持生成短标题建议，知乎支持发布已确认的修订。
+
+已有实例可以保留数据库、素材卷和加密主密钥，按部署指南同时升级 API 与 Worker。[升级与固定镜像](DEPLOYMENT.md#升级与固定镜像) · [语音模型配置](MODELS.md#配置抖音配音的语音模型)
+
 ## 0.1.0-rc.4 · 2026-11-29
 
 镜像为 `ghcr.io/brucewar/tattoo:0.1.0-rc.4`，平台为 `linux/amd64`。源码提交、镜像摘要以及拉取验证结果可在[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.4)查看。

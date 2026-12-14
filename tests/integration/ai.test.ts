@@ -257,6 +257,42 @@ afterAll(async () => {
 }, 15000);
 
 describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', () => {
+  it('保存、更新和移除配音配置时保留版本，密钥仅在同来源下复用', async () => {
+    const url = '/ai/models/speech';
+    const speechKey = 'test-only-speech-secret';
+    const input = { baseUrl: modelBaseUrl, model: 'tts-model', voice: 'voice-one' };
+    expect((await request(url, 'PUT', { ...input, voice: ' ' })).status).toBe(400);
+    const saved = await data<AiModelConfig>(
+      await request(url, 'PUT', { ...input, apiKey: speechKey }),
+    );
+    expect(saved).toMatchObject({
+      capability: 'speech',
+      protocol: 'audio-speech',
+      voice: input.voice,
+      hasApiKey: true,
+    });
+    const listed = await data<AiModels>(await request('/ai/models'));
+    expect(listed.speech).toEqual(saved);
+    expect(JSON.stringify(listed)).not.toContain(speechKey);
+    expect(
+      (await request(url, 'PUT', { ...input, baseUrl: 'https://other.example/v1' })).status,
+    ).toBe(400);
+    const updated = await data<AiModelConfig>(
+      await request(url, 'PUT', { ...input, voice: 'voice-two' }),
+    );
+    expect(updated.version).toBe(saved.version + 1);
+    const row = await database.aiModel.findUniqueOrThrow({ where: { capability: 'speech' } });
+    expect(new SecretBox(encryptionKey).decrypt(row.apiKeyEncrypted)).toBe(speechKey);
+    await expect(ai.speechProvider(saved.version)).rejects.toThrow('语音模型配置已更改');
+    await data(await request(url, 'DELETE'));
+    expect((await data<AiModels>(await request('/ai/models'))).speech).toBeNull();
+    expect(await ai.speechProvider()).toBeNull();
+    await expect(ai.speechProvider(updated.version)).rejects.toThrow('语音模型配置已更改');
+    const removed = await database.aiModel.findUniqueOrThrow({ where: { capability: 'speech' } });
+    expect(removed).toMatchObject({ configured: false, voice: '', apiKeyEncrypted: '' });
+    expect((await request(url + '/preview', 'POST')).status).toBe(400);
+  });
+
   it('配置、生成与记录必须登录，跨站写被拒绝，未配置时不创建任务', async () => {
     expect((await request('/ai/models', 'GET', undefined, '')).status).toBe(401);
     expect((await request('/ai/jobs', 'GET', undefined, '')).status).toBe(401);
@@ -1247,14 +1283,17 @@ describe('文章修订生成抖音视频', () => {
       await request(base, 'PATCH', { version: saved.version, ...edited }).then((r) => r.status),
     ).toBe(409);
     const bytes = Buffer.from('fixture media data');
+    const speechEndpoint = '/ai/models/speech';
     const renderer = vi
       .spyOn(videoRenderer, 'renderDouyinVideo')
-      .mockImplementation(async (script, output) => {
+      .mockImplementation(async (script, output, options) => {
         expect(script).toEqual({
           title: edited.title,
           visualMode: 'still',
           scenes: [{ ...edited.scenes[0], imagePath: (await assets.getFile(image.id)).path }],
         });
+        if (options?.speechProvider)
+          expect((await request(speechEndpoint, 'DELETE')).status).toBe(409);
         await writeFile(output, bytes);
       });
     try {
@@ -1271,10 +1310,44 @@ describe('文章修订生成抖音视频', () => {
       const download = await fetch(origin + ready.downloadUrl, { headers: { Cookie: cookie } });
       expect(download.headers.get('content-disposition')).toContain('attachment');
       expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes);
+      const renderAgain = () =>
+        request(base + '/render', 'POST', { version: saved.version }).then(
+          data<DouyinVideoProject>,
+        );
+      expect(await renderAgain()).toMatchObject({
+        state: 'READY',
+        renderSpeechModelVersion: null,
+        previewUrl: ready.previewUrl,
+      });
+      const setVoice = (voice: string) =>
+        request(speechEndpoint, 'PUT', { baseUrl: modelBaseUrl, model: 'tts-test', voice });
+      let previousPreview = ready.previewUrl;
+      for (const voice of ['voice-one', 'voice-two']) {
+        const speech = await setVoice(voice).then(data<AiModelConfig>);
+        expect(await renderAgain()).toMatchObject({
+          state: 'RENDER_PENDING',
+          renderSpeechModelVersion: speech.version,
+          version: saved.version,
+        });
+        expect((await setVoice('other-voice')).status).toBe(409);
+        await videos.processNext(async () => {});
+        expect(renderer.mock.lastCall?.[2]?.speechProvider).toMatchObject({ voice });
+        const rerendered = await get();
+        expect(rerendered.state).toBe('READY');
+        expect(rerendered.previewUrl).not.toBe(previousPreview);
+        expect(await renderAgain()).toMatchObject({
+          state: 'READY',
+          previewUrl: rerendered.previewUrl,
+          renderSpeechModelVersion: speech.version,
+        });
+        previousPreview = rerendered.previewUrl;
+      }
+      expect(renderer).toHaveBeenCalledTimes(3);
+      await request(speechEndpoint, 'DELETE').then(data);
       await request(base, 'PATCH', { version: saved.version, ...edited, title: '另一版标题' }).then(
         data,
       );
-      expect((await fetch(origin + ready.previewUrl, { headers: { Cookie: cookie } })).status).toBe(
+      expect((await fetch(origin + previousPreview, { headers: { Cookie: cookie } })).status).toBe(
         404,
       );
     } finally {

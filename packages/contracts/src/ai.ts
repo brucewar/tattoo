@@ -2,11 +2,16 @@ import { z } from 'zod';
 import type { Asset, DocumentNode } from './index';
 import type { SourceReferenceSnapshot } from './sources';
 
-export const aiCapabilities = ['text', 'image', 'video'] as const;
+export const aiCapabilities = ['text', 'image', 'video', 'speech'] as const;
 export type AiCapability = (typeof aiCapabilities)[number];
 export const aiTextProtocols = ['chat-completions', 'responses', 'anthropic-messages'] as const;
 export type AiTextProtocol = (typeof aiTextProtocols)[number];
-export const aiProtocols = [...aiTextProtocols, 'images-generations', 'ark-video'] as const;
+export const aiProtocols = [
+  ...aiTextProtocols,
+  'images-generations',
+  'ark-video',
+  'audio-speech',
+] as const;
 export type AiProtocol = (typeof aiProtocols)[number];
 export const aiGenerationKinds = [
   'ARTICLE',
@@ -44,6 +49,12 @@ export const aiModelInput = z
       .refine((value) => !/[^\x21-\x7e]/.test(value), 'API Key 只能包含不带空格的可打印英文字符')
       .optional(),
     clearApiKey: z.boolean().default(false),
+    voice: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((value) => !/[\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(value), '音色名称包含无效字符')
+      .optional(),
     imageSize: z.string().trim().max(30).default(''),
     imageResponseFormat: z.enum(['auto', 'b64_json', 'url']).default('auto'),
     anthropicMaxTokens: z.number().int().min(1).max(128000).default(4096),
@@ -101,6 +112,7 @@ export type AiModelConfig = {
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
+  voice?: string;
   version: number;
   imageSize: string;
   imageResponseFormat: AiImageResponseFormat;

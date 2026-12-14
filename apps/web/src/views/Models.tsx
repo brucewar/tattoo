@@ -4,6 +4,7 @@ import { Tabs } from 'radix-ui';
 import {
   ClockCounterClockwise,
   FilmStrip,
+  Microphone,
   ImageSquare,
   ArrowsClockwise,
   TextAa,
@@ -16,7 +17,7 @@ import type {
   AiModelInput,
   AiModels,
 } from '@tattoo/contracts';
-import { api, ApiError, errorMessage, jsonRequest, requestId } from '../api';
+import { api, apiBlob, ApiError, errorMessage, jsonRequest, requestId } from '../api';
 import { generationPending, useGenerationJob } from '../components/ai/Generation';
 import { isDemo } from '../demo/mode';
 
@@ -25,10 +26,11 @@ const modelTitles: Record<AiCapability, string> = {
   text: '文本模型',
   image: '图片模型',
   video: '视频模型',
+  speech: '语音模型',
 };
 
-const modelTypes = ['text', 'image', 'video'] as const;
-const modelIcons = { text: TextAa, image: ImageSquare, video: FilmStrip };
+const modelTypes = ['text', 'image', 'video', 'speech'] as const;
+const modelIcons = { text: TextAa, image: ImageSquare, video: FilmStrip, speech: Microphone };
 
 function modelSetupState(capability: AiCapability, config: AiModelConfig | null, changed: boolean) {
   if (changed) return '待保存';
@@ -50,7 +52,7 @@ const validationStates = {
 type ModelFormValues = Omit<AiModelInput, 'anthropicMaxTokens'> & {
   anthropicMaxTokens: number | null;
 };
-type ModelField = 'baseUrl' | 'model' | 'anthropicMaxTokens';
+type ModelField = 'baseUrl' | 'model' | 'voice' | 'anthropicMaxTokens';
 
 function readValidationRequest(capability: AiCapability): string | null {
   try {
@@ -61,6 +63,60 @@ function readValidationRequest(capability: AiCapability): string | null {
   } catch {
     return null;
   }
+}
+
+function SpeechPreview({ disabled }: { disabled: boolean }) {
+  const [url, setUrl] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (url) URL.revokeObjectURL(url);
+    },
+    [url],
+  );
+
+  async function generate() {
+    if (disabled || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setError('');
+    setUrl('');
+    try {
+      const audio = await apiBlob('/ai/models/speech/preview', {
+        method: 'POST',
+        signal: controller.signal,
+        timeoutMs: 125000,
+      });
+      if (!controller.signal.aborted) setUrl(URL.createObjectURL(audio));
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  return (
+    <>
+      <Button disabled={disabled || pending} loading={pending} onClick={() => void generate()}>
+        生成试听
+      </Button>
+      {url && (
+        <audio
+          className="model-speech-sample"
+          aria-label="语音模型试听"
+          src={url}
+          controls
+          onError={() => setError('浏览器无法播放这段试听，请确认语音服务支持 MP3 输出。')}
+        />
+      )}
+      {error && <Alert type="error" showIcon message={error} />}
+    </>
+  );
 }
 
 function ModelEditor({
@@ -79,16 +135,21 @@ function ModelEditor({
   onInspect?: (id: string) => void;
 }) {
   const video = capability === 'video';
+  const speech = capability === 'speech';
+  const jobValidation = capability === 'image' || capability === 'text';
   const image = capability === 'image';
   const [values, setValues] = useState<ModelFormValues>({
-    protocol: video
-      ? 'ark-video'
-      : image
-        ? 'images-generations'
-        : (config?.protocol ?? 'chat-completions'),
+    protocol: speech
+      ? 'audio-speech'
+      : video
+        ? 'ark-video'
+        : image
+          ? 'images-generations'
+          : (config?.protocol ?? 'chat-completions'),
     anthropicMaxTokens: config?.anthropicMaxTokens ?? 4096,
     baseUrl: config?.baseUrl ?? (video ? arkBaseUrl : ''),
     model: config?.model ?? '',
+    ...(speech ? { voice: config?.voice ?? '' } : {}),
     apiKey: '',
     clearApiKey: false,
     imageSize: config?.imageSize ?? '',
@@ -101,7 +162,7 @@ function ModelEditor({
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModelField, string>>>({});
   const [notice, setNotice] = useState('');
   const verificationRequest = useRef<string | null>(
-    video ? null : readValidationRequest(capability),
+    jobValidation ? readValidationRequest(capability) : null,
   );
   const [unresolvedValidation, setUnresolvedValidation] = useState(
     Boolean(verificationRequest.current),
@@ -118,26 +179,28 @@ function ModelEditor({
   const { job, error: jobError, loading: jobLoading, refresh } = useGenerationJob(jobId);
   const protocol = values.protocol;
   const anthropic = capability === 'text' && protocol === 'anthropic-messages';
-  const endpoint = video
-    ? '/contents/generations/tasks'
-    : image
-      ? '/images/generations'
-      : protocol === 'responses'
-        ? '/responses'
-        : anthropic
-          ? '/messages'
-          : '/chat/completions';
+  const endpoint = speech
+    ? '/audio/speech'
+    : video
+      ? '/contents/generations/tasks'
+      : image
+        ? '/images/generations'
+        : protocol === 'responses'
+          ? '/responses'
+          : anthropic
+            ? '/messages'
+            : '/chat/completions';
   const title = modelTitles[capability];
   const checking = Boolean(job && generationPending(job));
   const waitingForJob = Boolean(jobId && !job);
   const fieldsDisabled =
-    pending || checking || waitingForJob || unresolvedValidation || (video && isDemo);
+    pending || checking || waitingForJob || unresolvedValidation || (!jobValidation && isDemo);
   const fieldId = (field: string) => `model-${capability}-${field}`;
   function change(patch: Partial<ModelFormValues>) {
     setValues((current) => ({ ...current, ...patch }));
     setFieldErrors((current) => {
       const next = { ...current };
-      for (const field of ['baseUrl', 'model', 'anthropicMaxTokens'] as const)
+      for (const field of ['baseUrl', 'model', 'voice', 'anthropicMaxTokens'] as const)
         if (field in patch) delete next[field];
       return next;
     });
@@ -148,7 +211,12 @@ function ModelEditor({
   function invalid(field: ModelField, message: string) {
     setError('');
     setFieldErrors({ [field]: message });
-    const suffix = { baseUrl: 'base-url', model: 'name', anthropicMaxTokens: 'max-tokens' };
+    const suffix = {
+      baseUrl: 'base-url',
+      model: 'name',
+      voice: 'voice',
+      anthropicMaxTokens: 'max-tokens',
+    };
     requestAnimationFrame(() => document.getElementById(fieldId(suffix[field]))?.focus());
   }
   useEffect(() => {
@@ -163,6 +231,10 @@ function ModelEditor({
         !values.baseUrl.trim() ? 'baseUrl' : 'model',
         !values.baseUrl.trim() ? '请输入服务地址' : '请输入模型名称',
       );
+      return;
+    }
+    if (speech && !values.voice?.trim()) {
+      invalid('voice', '请输入音色 ID');
       return;
     }
     if (
@@ -195,7 +267,11 @@ function ModelEditor({
       setChanged(false);
       onSaved(result);
       setNotice(
-        video ? '视频模型配置已保存。' : '配置已保存。请执行实际生成验证，确认这项能力可用。',
+        speech
+          ? '语音模型已保存，可生成试听。'
+          : video
+            ? '视频模型配置已保存。'
+            : '配置已保存。请执行实际生成验证，确认这项能力可用。',
       );
     } catch (failure) {
       setError(errorMessage(failure));
@@ -204,14 +280,17 @@ function ModelEditor({
       setPending(false);
     }
   }
-  async function removeVideoModel() {
-    if (!video || !config || submitting.current || fieldsDisabled) return;
-    if (!window.confirm('移除视频模型及其已保存的 API Key？后续生成动态镜头需要重新配置。')) return;
+  async function removeModel() {
+    if (jobValidation || !config || submitting.current || fieldsDisabled) return;
+    const prompt = speech
+      ? '移除语音模型及其已保存的 API Key？后续视频将使用内置配音。'
+      : '移除视频模型及其已保存的 API Key？后续生成动态镜头需要重新配置。';
+    if (!window.confirm(prompt)) return;
     submitting.current = true;
     setPending(true);
     setError('');
     try {
-      await api<null>('/ai/models/video', { method: 'DELETE' });
+      await api<null>(`/ai/models/${capability}`, { method: 'DELETE' });
       onDirty(false);
       onSaved(null);
     } catch (failure) {
@@ -222,7 +301,15 @@ function ModelEditor({
     }
   }
   async function verify() {
-    if (video || !config || changed || pending || submitting.current || checking || waitingForJob)
+    if (
+      !jobValidation ||
+      !config ||
+      changed ||
+      pending ||
+      submitting.current ||
+      checking ||
+      waitingForJob
+    )
       return;
     const requestKey = verificationRequest.current ?? requestId();
     try {
@@ -281,11 +368,13 @@ function ModelEditor({
         <div>
           <h2>{config?.model || `连接${title}`}</h2>
           <p className="secondary">
-            {video
-              ? '使用火山方舟 Seedance 根据分镜描述生成动态画面。'
-              : image
-                ? '用于封面和正文插图。'
-                : '用于文章生成、内容改写和视频分镜。'}
+            {speech
+              ? '用保存的口播稿为抖音视频逐镜配音。'
+              : video
+                ? '使用火山方舟 Seedance 根据分镜描述生成动态画面。'
+                : image
+                  ? '用于封面和正文插图。'
+                  : '用于文章生成、内容改写和视频分镜。'}
           </p>
         </div>
         <Tag color={verified ? 'success' : setup === '缺少密钥' ? 'warning' : 'default'}>
@@ -325,10 +414,14 @@ function ModelEditor({
               />
             </div>
           )}
-          {video && (
+          {(video || speech) && (
             <div className="form-field">
               <label htmlFor={fieldId('protocol')}>接口协议</label>
-              <Input id={fieldId('protocol')} value="火山方舟 · Seedance 视频生成" readOnly />
+              <Input
+                id={fieldId('protocol')}
+                value={speech ? 'OpenAI 兼容语音合成' : '火山方舟 · Seedance 视频生成'}
+                readOnly
+              />
             </div>
           )}
           <div className="form-field">
@@ -351,7 +444,9 @@ function ModelEditor({
               </p>
             )}
             <p id={fieldId('base-url-help')} className="form-note">
-              填写含版本前缀的基础地址。本机服务可使用 HTTP 环回地址。
+              {speech
+                ? '填写 Tattoo 服务端可访问的基础地址，包含版本前缀，例如 https://api.example.com/v1。'
+                : '填写含版本前缀的基础地址。本机服务可使用 HTTP 环回地址。'}
             </p>
             <p className="endpoint-preview" aria-live="polite">
               请求地址{' '}
@@ -410,6 +505,27 @@ function ModelEditor({
               </p>
             )}
           </div>
+          {speech && (
+            <div className="form-field">
+              <label htmlFor={fieldId('voice')}>音色 ID</label>
+              <Input
+                id={fieldId('voice')}
+                required
+                maxLength={200}
+                autoComplete="off"
+                placeholder="填写服务商提供的音色 ID"
+                value={values.voice ?? ''}
+                aria-invalid={Boolean(fieldErrors.voice) || undefined}
+                aria-describedby={fieldErrors.voice ? fieldId('voice-error') : undefined}
+                onChange={(event) => change({ voice: event.target.value })}
+              />
+              {fieldErrors.voice && (
+                <p id={fieldId('voice-error')} className="inline-error" role="alert">
+                  {fieldErrors.voice}
+                </p>
+              )}
+            </div>
+          )}
           <div className="form-field">
             <label htmlFor={fieldId('api-key')}>API Key</label>
             <Input.Password
@@ -498,7 +614,10 @@ function ModelEditor({
           >
             保存配置
           </Button>
-          {!video && (
+          {speech && (
+            <SpeechPreview key={String(changed)} disabled={!config || changed || fieldsDisabled} />
+          )}
+          {jobValidation && (
             <Button
               onClick={() => void verify()}
               aria-label={
@@ -509,27 +628,31 @@ function ModelEditor({
               {unresolvedValidation ? '获取本次验证任务' : '实际生成验证'}
             </Button>
           )}
-          {video && config && (
+          {!jobValidation && config && (
             <Button
               type="link"
               danger
               className="model-remove"
               disabled={fieldsDisabled}
-              onClick={() => void removeVideoModel()}
+              onClick={() => void removeModel()}
             >
-              移除视频模型
+              移除{title}
             </Button>
           )}
         </div>
       </form>
       <p className="form-note">
-        {video
+        {speech
           ? isDemo
-            ? '演示版仅展示视频配置。请在自托管版中连接方舟并生成镜头。'
-            : '保存后可在文章的「制作抖音视频」中试生成一镜。方舟可能按镜头收费。'
-          : isDemo
-            ? '演示版使用示例配置和模拟验证结果。'
-            : '实际生成验证会调用当前模型，可能产生费用。'}
+            ? '请在自托管版中连接语音服务并试听。'
+            : '试听会调用已保存的语音模型，可能产生费用。制作视频时将使用同一音色。'
+          : video
+            ? isDemo
+              ? '演示版仅展示视频配置。请在自托管版中连接方舟并生成镜头。'
+              : '保存后可在文章的「制作抖音视频」中试生成一镜。方舟可能按镜头收费。'
+            : isDemo
+              ? '演示版使用示例配置和模拟验证结果。'
+              : '实际生成验证会调用当前模型，可能产生费用。'}
       </p>
       {unresolvedValidation && !pending && (
         <p className="form-note">
@@ -581,7 +704,7 @@ export function Models({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
-  const [dirty, setDirty] = useState({ text: false, image: false, video: false });
+  const [dirty, setDirty] = useState({ text: false, image: false, video: false, speech: false });
   const hasChanges = Object.values(dirty).some(Boolean);
   const reload = useCallback(() => setVersion((current) => current + 1), []);
   const markDirty = (capability: AiCapability, changed: boolean) => {
