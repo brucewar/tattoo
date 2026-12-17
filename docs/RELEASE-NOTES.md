@@ -2,6 +2,13 @@
 
 [文档首页](README.md) · [部署指南](DEPLOYMENT.md) · [运行维护](OPERATIONS.md)
 
+## 0.1.0-rc.6 · 2026-12-17
+
+候选镜像为 `ghcr.io/brucewar/tattoo:0.1.0-rc.6`，平台为 `linux/amd64`。[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.6)
+
+- **逐镜配音**。可生成、试听或重配单个分镜。合成整片时只补齐缺失或改动的音频，字幕继续按实际音频时长对齐。
+- **已有成片**。旧版成片首次重新合成时会补齐分镜音频，之后编辑单镜即可复用其他音频。升级时同时更新 API 和 Worker，并保留数据库、素材卷和加密主密钥。[升级指南](DEPLOYMENT.md#升级与固定镜像)
+
 ## 0.1.0-rc.5 · 2026-12-14
 
 候选镜像为 `ghcr.io/brucewar/tattoo:0.1.0-rc.5`，平台为 `linux/amd64`。镜像摘要与发布状态见[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.5)。

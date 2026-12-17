@@ -125,10 +125,10 @@ test('旧稿可补画面提示词，单镜轮询保留未保存的口播，整�
   await expect(sheet.getByText('配音模型 fixture-speech · 音色 fixture-voice')).toBeVisible();
   const first = sheet.getByRole('group', { name: '分镜 1', exact: true });
   const second = sheet.getByRole('group', { name: '分镜 2', exact: true });
-  await expect(first.getByRole('button', { name: '生成此镜' })).toBeDisabled();
+  await expect(first.getByRole('button', { name: '生成此镜', exact: true })).toBeDisabled();
   await expect(sheet.getByRole('button', { name: '生成 AI 动态视频' })).toBeDisabled();
   await first.getByLabel('画面描述（视频模型提示词）').fill('远景，摄像机缓缓抬升，露出月亮。');
-  await first.getByRole('button', { name: '生成此镜' }).click();
+  await first.getByRole('button', { name: '保存脚本并生成此镜', exact: true }).click();
   await expect(first.getByRole('status')).toContainText('正在等待模型生成');
   const revised = '这里是调整过的口播。';
   await second.getByLabel('口播稿').fill(revised);

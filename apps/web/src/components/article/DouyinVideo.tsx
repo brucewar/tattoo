@@ -10,6 +10,7 @@ import {
 import { api, ApiError, errorMessage, jsonRequest, requestId } from '../../api';
 import { Alert, Button, Input, Radio, Sheet } from '../ui';
 import { clipPending, DouyinMotionClip, matchingClip } from './DouyinMotionClip';
+import { DouyinSceneNarration, narrationPending, matchingNarration } from './DouyinSceneNarration';
 import { isDemo } from '../../demo/mode';
 import { DouyinVideoSampleSheet } from './DouyinVideoSampleSheet';
 import { SavedRevisionSelect } from './SavedRevisionSelect';
@@ -22,7 +23,12 @@ const progressText: Partial<Record<DouyinVideoProject['state'], string>> = {
 };
 
 const hasPendingWork = (project: DouyinVideoProject | null) =>
-  Boolean(project && (progressText[project.state] || project.clips?.some(clipPending)));
+  Boolean(
+    project &&
+    (progressText[project.state] ||
+      project.clips?.some(clipPending) ||
+      project.narrations?.some(narrationPending)),
+  );
 const scriptSignature = (script: DouyinScript) => JSON.stringify([script.title, script.scenes]);
 
 export function DouyinVideo({
@@ -114,7 +120,7 @@ function VideoPanel({
   const [previewError, setPreviewError] = useState(false);
   const discardOnLoad = useRef(false);
   const key = useRef('');
-  const clipKeys = useRef(new Map<string, string>());
+  const mediaKeys = useRef(new Map<string, string>());
   const editBase = useRef<string | null>(null);
   const reading = useRef<AbortController | null>(null);
   const writing = useRef<AbortController | null>(null);
@@ -170,7 +176,7 @@ function VideoPanel({
         setLoadError('');
         if (next) key.current = '';
         if (discardOnLoad.current) {
-          clipKeys.current.clear();
+          mediaKeys.current.clear();
           editBase.current = null;
           setEdits(null);
           discardOnLoad.current = false;
@@ -216,7 +222,7 @@ function VideoPanel({
   }
 
   async function submit(
-    kind: 'script' | 'save' | 'render' | 'clip',
+    kind: 'script' | 'save' | 'render' | 'clip' | 'narration',
     index = -1,
     regenerate = false,
   ) {
@@ -224,7 +230,7 @@ function VideoPanel({
     reading.current?.abort();
     const controller = new AbortController();
     writing.current = controller;
-    setAction(kind === 'clip' ? `clip-${index}` : kind);
+    setAction(kind === 'clip' || kind === 'narration' ? `${kind}-${index}` : kind);
     onSubmitting(true);
     setError('');
     setNotice('');
@@ -258,16 +264,17 @@ function VideoPanel({
             ...jsonRequest({ version: next.version, mode }),
             signal: controller.signal,
           });
-        } else if (kind === 'clip') {
-          const signature = JSON.stringify([next.version, index, regenerate]);
-          const requestKey = clipKeys.current.get(signature) ?? requestId();
-          clipKeys.current.set(signature, requestKey);
-          next = await api<DouyinVideoProject>(`${base}/scenes/${index}/generate`, {
+        } else if (kind === 'clip' || kind === 'narration') {
+          const signature = JSON.stringify([kind, next.version, index, regenerate]);
+          const requestKey = mediaKeys.current.get(signature) ?? requestId();
+          mediaKeys.current.set(signature, requestKey);
+          const endpoint = kind === 'clip' ? 'generate' : 'narration';
+          next = await api<DouyinVideoProject>(`${base}/scenes/${index}/${endpoint}`, {
             method: 'POST',
             ...jsonRequest({ version: next.version, requestKey, regenerate }),
             signal: controller.signal,
           });
-          clipKeys.current.delete(signature);
+          mediaKeys.current.delete(signature);
         }
       }
       if (controller.signal.aborted) return;
@@ -432,6 +439,9 @@ function VideoPanel({
               ? '口播稿用于配音和字幕。请为每镜描述主体、动作与镜头变化，视频模型会据此生成动态画面。'
               : '口播稿用于配音和字幕，画面文案会显示在镜头中。画面优先采用修订封面，再依次使用正文配图；无配图时使用文字卡片。'}
           </p>
+          <p className="form-note">
+            可逐镜试听或重新配音。生成整片时会复用口播稿和音色未改动的音频。
+          </p>
           <div className="douyin-speech">
             <span>
               {project.speechModel
@@ -477,7 +487,7 @@ function VideoPanel({
           {script.scenes.map((scene, index) => (
             <fieldset
               className="douyin-scene"
-              key={index}
+              key={scene.sceneId ?? index}
               disabled={!editing || Boolean(action || loading)}
             >
               <legend>分镜 {index + 1}</legend>
@@ -491,6 +501,14 @@ function VideoPanel({
                   onChange={(event) => updateScene(index, { narration: event.target.value })}
                 />
               </div>
+              <DouyinSceneNarration
+                audio={matchingNarration(project, scene, index)}
+                index={index}
+                saveFirst={dirty}
+                disabled={locked || !editing || !valid}
+                submitting={action === `narration-${index}`}
+                onGenerate={(regenerate) => void submit('narration', index, regenerate)}
+              />
               <div className="form-field">
                 <label htmlFor={`douyin-visual-${index}`}>画面文案</label>
                 <Input.TextArea
@@ -552,7 +570,9 @@ function VideoPanel({
                 size="small"
                 disabled={locked}
                 onClick={() =>
-                  change({ scenes: [...script.scenes, { narration: '', visual: '' }] })
+                  change({
+                    scenes: [...script.scenes, { sceneId: requestId(), narration: '', visual: '' }],
+                  })
                 }
               >
                 添加分镜

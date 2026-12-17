@@ -6,10 +6,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { DouyinVideo, Prisma } from '@prisma/client';
+import type { DouyinVideo } from '@prisma/client';
 import {
   douyinClipRequest,
   douyinEditRequest,
+  douyinNarrationRequest,
+  type DouyinNarration,
   douyinRenderRequest,
   douyinScript,
   douyinScriptRequest,
@@ -42,17 +44,24 @@ import {
 } from './clips';
 import { DouyinRenderError, douyinRenderWorkPath, renderDouyinVideo } from './render-video';
 
+import {
+  advanceNarration,
+  configuredSpeechModel,
+  identifyNarrationScenes,
+  lockSpeechModel,
+  narrationPath,
+  narrationScenes,
+  narrationsFor,
+  recoverNarrations,
+  requestNarration,
+  resolveNarration,
+  retryFailedNarrations,
+} from './narration';
+
 function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.output<T> {
   const result = schema.safeParse(value);
   if (!result.success) throw new BadRequestException(result.error.issues[0]?.message);
   return result.data;
-}
-
-function configuredSpeechModel(db: Prisma.TransactionClient) {
-  return db.aiModel.findFirst({
-    where: { capability: 'speech', configured: true },
-    select: { model: true, voice: true, version: true },
-  });
 }
 
 function present(
@@ -61,6 +70,7 @@ function present(
   videoModel: DouyinVideoProject['videoModel'],
   speechModel: DouyinVideoProject['speechModel'],
   clips: (DouyinClip | null)[],
+  narrations: (DouyinNarration | null)[],
 ): DouyinVideoProject {
   const url =
     row.state === 'READY' && row.artifactId
@@ -73,7 +83,7 @@ function present(
     version: row.version,
     state: row.state,
     title: row.title,
-    scenes: row.scenes as DouyinScene[],
+    scenes: narrationScenes(row.id, row.scenes as DouyinScene[]),
     error: row.error,
     mode: row.mode === 'ai' ? 'ai' : 'local',
     renderModelVersion: row.videoModelVersion,
@@ -81,6 +91,7 @@ function present(
     renderSpeechModelVersion: row.speechModelVersion,
     speechModel,
     clips,
+    narrations,
     previewUrl: url,
     downloadUrl: url ? url + '?download=1' : null,
     updatedAt: row.updatedAt.toISOString(),
@@ -106,10 +117,11 @@ export class DouyinVideoService {
       configuredVideoModel(this.db),
       configuredSpeechModel(this.db),
     ]);
-    const scenes = row.scenes as DouyinScene[];
-    const clips = model
-      ? await clipsFor(this.db, row.id, scenes, model.version)
-      : scenes.map(() => null);
+    const scenes = narrationScenes(row.id, row.scenes as DouyinScene[]);
+    const [clips, narrations] = await Promise.all([
+      model ? clipsFor(this.db, row.id, scenes, model.version) : scenes.map(() => null),
+      narrationsFor(this.db, row.id, scenes, speechModel?.version ?? null),
+    ]);
     const base = `/api/v1/articles/${articleId}/revisions/${row.revisionId}/douyin`;
     return present(
       row,
@@ -124,6 +136,14 @@ export class DouyinVideoService {
             taskId: clip.taskId,
             error: clip.error,
             previewUrl: clip.state === 'READY' ? `${base}/clips/${clip.attemptId}` : null,
+          },
+      ),
+      narrations.map(
+        (audio) =>
+          audio && {
+            state: audio.state,
+            error: audio.error,
+            previewUrl: audio.state === 'READY' ? `${base}/narration/${audio.attemptId}` : null,
           },
       ),
     );
@@ -179,16 +199,19 @@ export class DouyinVideoService {
 
   async save(articleId: string, revisionId: string, value: unknown) {
     const { version, title, scenes } = parse(douyinEditRequest, value);
-    const [saved] = await this.db.douyinVideo.updateManyAndReturn({
-      where: {
-        revisionId,
-        revision: { articleId },
-        version,
-        state: { in: ['DRAFT', 'READY', 'RENDER_FAILED'] },
-      },
-      data: { title, scenes, state: 'DRAFT', error: null, version: { increment: 1 } },
+    const saved = await this.db.$transaction(async (tx) => {
+      const row = await lockProject(tx, articleId, revisionId);
+      if (row.version !== version || !['DRAFT', 'READY', 'RENDER_FAILED'].includes(row.state))
+        throw new ConflictException('分镜版本或任务状态已改变，请刷新后再保存');
+      const identified = identifyNarrationScenes(
+        scenes,
+        narrationScenes(row.id, row.scenes as DouyinScene[]),
+      );
+      return tx.douyinVideo.update({
+        where: { id: row.id },
+        data: { title, scenes: identified, state: 'DRAFT', error: null, version: { increment: 1 } },
+      });
     });
-    if (!saved) throw new ConflictException('分镜版本或任务状态已改变，请刷新后再保存');
     return this.present(saved, articleId);
   }
 
@@ -228,6 +251,48 @@ export class DouyinVideoService {
     return this.get(articleId, revisionId);
   }
 
+  async generateNarration(articleId: string, revisionId: string, index: number, value: unknown) {
+    const { version, requestKey, regenerate } = parse(douyinNarrationRequest, value);
+    const result = await this.db.$transaction(async (tx) => {
+      const row = await lockProject(tx, articleId, revisionId);
+      if (row.version !== version || !['DRAFT', 'READY', 'RENDER_FAILED'].includes(row.state))
+        throw new ConflictException('分镜版本或任务状态已改变，请刷新后再生成配音');
+      const scene = narrationScenes(row.id, row.scenes as DouyinScene[])[index];
+      if (!scene) throw new BadRequestException('分镜序号无效');
+      await lockSpeechModel(tx);
+      const model = await configuredSpeechModel(tx);
+      const result = await requestNarration(
+        tx,
+        row.id,
+        scene,
+        model?.version ?? null,
+        requestKey,
+        !!regenerate,
+      );
+      if (result.changed && row.state === 'READY') {
+        await tx.douyinVideo.update({
+          where: { id: row.id },
+          data: { state: 'DRAFT', error: null },
+        });
+      }
+      return result;
+    });
+    if (result.obsolete)
+      await rm(narrationPath(this.storagePath, result.obsolete), { force: true }).catch(
+        () => undefined,
+      );
+    return this.get(articleId, revisionId);
+  }
+
+  async narrationFile(articleId: string, revisionId: string, attemptId: string) {
+    const narration = await this.db.douyinNarration.findFirst({
+      where: { attemptId, state: 'READY', video: { revisionId, revision: { articleId } } },
+      select: { id: true },
+    });
+    if (!narration) throw new NotFoundException('此分镜的配音尚未就绪');
+    return narrationPath(this.storagePath, attemptId);
+  }
+
   async render(articleId: string, revisionId: string, value: unknown) {
     const { version, mode = 'local' } = parse(douyinRenderRequest, value);
     const row = await this.db.$transaction(async (tx) => {
@@ -241,7 +306,7 @@ export class DouyinVideoService {
       if (!['DRAFT', 'RENDER_FAILED', 'READY'].includes(row.state))
         throw new ConflictException('请先生成并保存口播分镜');
       const model = mode === 'ai' ? await requireVideoModel(tx) : null;
-      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock_shared(hashtextextended('tattoo-ai-model:speech', 0))`;
+      await lockSpeechModel(tx);
       const speechModel = await configuredSpeechModel(tx);
       const speechModelVersion = speechModel?.version ?? null;
       if (
@@ -258,6 +323,12 @@ export class DouyinVideoService {
         const problem = clipProblem(clips);
         if (problem) throw new ConflictException(problem);
       }
+      await retryFailedNarrations(
+        tx,
+        row.id,
+        narrationScenes(row.id, row.scenes as DouyinScene[]),
+        speechModelVersion,
+      );
       return tx.douyinVideo.update({
         where: { id: row.id },
         data: {
@@ -302,6 +373,7 @@ export class DouyinVideoService {
 
   async recover() {
     await recoverDouyinClips(this.db, this.storagePath);
+    await recoverNarrations(this.db, this.storagePath);
     // Each attempt owns a distinct file. An interrupted process can never publish a stale render.
     const interrupted = await this.db.douyinVideo.findMany({ where: { state: 'RENDERING' } });
     for (const row of interrupted) {
@@ -359,7 +431,13 @@ export class DouyinVideoService {
     await assertActive();
     const scriptFinished = await this.finishScript();
     const clipAdvanced = await advanceDouyinClip(this.db, this.ai, assertActive, this.storagePath);
-    const didWork = scriptFinished || clipAdvanced;
+    const narrationAdvanced = await advanceNarration(
+      this.db,
+      this.ai,
+      this.storagePath,
+      assertActive,
+    );
+    const didWork = scriptFinished || clipAdvanced || narrationAdvanced;
     const row = await this.db.douyinVideo.findFirst({
       where: { state: 'RENDER_PENDING', renderCheckAt: { lte: new Date() } },
       include: { revision: { select: { document: true, coverId: true } } },
@@ -403,7 +481,12 @@ export class DouyinVideoService {
     }, 5000);
     let discardOutput = true;
     try {
-      const script = douyinScript.parse({ title: row.title, scenes: row.scenes });
+      const parsed = douyinScript.parse({ title: row.title, scenes: row.scenes });
+      const savedScenes = narrationScenes(row.id, parsed.scenes);
+      const script = {
+        ...parsed,
+        scenes: parsed.scenes.map(({ sceneId: _id, ...scene }) => scene),
+      };
       let renderScenes;
       if (row.mode === 'ai') {
         renderScenes = script.scenes.map((scene, i) => ({ ...scene, videoPath: videoPaths[i] }));
@@ -438,6 +521,17 @@ export class DouyinVideoService {
         {
           signal: controller.signal,
           speechProvider,
+          narrationFor: (index) =>
+            resolveNarration(
+              this.db,
+              this.storagePath,
+              row.id,
+              savedScenes[index]!,
+              row.speechModelVersion,
+              speechProvider,
+              assertActive,
+              controller.signal,
+            ),
         },
       );
       await assertActive();

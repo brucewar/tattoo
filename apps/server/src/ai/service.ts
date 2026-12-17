@@ -199,7 +199,14 @@ export class AiService {
         where: { speechModelVersion: version, state: { in: ['RENDER_PENDING', 'RENDERING'] } },
         select: { id: true },
       });
-      if (active) throw new ConflictException('该音色正在用于视频制作，完成后可更换或移除配置');
+      const narration = active
+        ? null
+        : await tx.douyinNarration.findFirst({
+            where: { modelVersion: version, state: { in: ['QUEUED', 'RUNNING'] } },
+            select: { id: true },
+          });
+      if (active || narration)
+        throw new ConflictException('该音色正在用于视频制作，完成后可更换或移除配置');
       return;
     }
     const active = await tx.douyinClip.findFirst({

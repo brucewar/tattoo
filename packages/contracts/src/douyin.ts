@@ -18,6 +18,7 @@ export const douyinScript = z
       .array(
         z
           .object({
+            sceneId: z.string().uuid().optional(),
             narration: line(300, '口播稿'),
             visual: line(160, '屏显文案'),
             motionPrompt: z.union([z.literal(''), line(1600, '画面描述')]).optional(),
@@ -40,6 +41,12 @@ export const douyinClipRequest = versioned
     regenerate: z.boolean().optional(),
   })
   .strict();
+export const douyinNarrationRequest = douyinClipRequest;
+export type DouyinNarration = {
+  state: 'QUEUED' | 'RUNNING' | 'READY' | 'FAILED';
+  previewUrl: string | null;
+  error: string | null;
+};
 export const douyinEditRequest = douyinScript.merge(versioned).strict();
 export type DouyinClipState =
   'QUEUED' | 'SUBMITTING' | 'POLLING' | 'DOWNLOADING' | 'READY' | 'FAILED' | 'UNCERTAIN';
@@ -76,5 +83,6 @@ export type DouyinVideoProject = DouyinScript & {
   renderSpeechModelVersion?: number | null;
   speechModel?: { model: string; voice: string; version: number } | null;
   clips?: (DouyinClip | null)[];
+  narrations?: (DouyinNarration | null)[];
   updatedAt: string;
 };

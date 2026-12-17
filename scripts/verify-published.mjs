@@ -255,7 +255,7 @@ try {
         const original = await readFile(firstFile, 'utf8');
         const first = parseEnv(original);
         const second = parseEnv(await readFile(secondFile, 'utf8'));
-        assert.equal(first.TATTOO_VERSION, '0.1.0-rc.5');
+        assert.equal(first.TATTOO_VERSION, '0.1.0-rc.6');
         assert.equal(Object.hasOwn(first, 'COOKIE_SECURE'), false);
         assert.ok(/^[A-Za-z0-9+/]{43}=$/.test(first.APP_ENCRYPTION_KEY), '主密钥格式无效');
         assert.equal(Buffer.from(first.APP_ENCRYPTION_KEY, 'base64').length, 32);

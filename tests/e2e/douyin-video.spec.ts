@@ -96,6 +96,49 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
   await open.click();
   await expect(first.getByLabel('口播稿')).toHaveValue(narration);
   await expect(first.getByLabel('画面文案')).toHaveValue(visual);
+  const revisedNarration = '对焦先放在月面上。把亮度滑块慢慢往下拉。';
+  const finalNarration = '最后检查月面细节。曝光合适再按快门。';
+  if (speechAuditOrigin) {
+    const firstAudio = first.getByLabel('试听分镜 1 配音');
+    const secondAudio = second.getByLabel('试听分镜 2 配音');
+    await first.getByRole('button', { name: '生成此镜配音', exact: true }).click();
+    await expect(firstAudio).toBeVisible({ timeout: 45000 });
+    const original = (await firstAudio.getAttribute('src'))!;
+    const firstWav = await page.request.get(original);
+    expect(firstWav.headers()['content-type']).toContain('audio/wav');
+    expect((await firstWav.body()).toString('ascii', 0, 4)).toBe('RIFF');
+    expect((await fetch(new URL(original, baseURL))).status).toBe(401);
+
+    await second.getByRole('button', { name: '生成此镜配音', exact: true }).click();
+    await expect(secondAudio).toBeVisible({ timeout: 45000 });
+    const unchanged = (await secondAudio.getAttribute('src'))!;
+    const unchangedWav = await (await page.request.get(unchanged)).body();
+    await expect
+      .poll(() =>
+        secondAudio.evaluate(async (el: HTMLAudioElement) => {
+          el.muted = true;
+          await el.play();
+          el.pause();
+          return el.duration;
+        }),
+      )
+      .toBeGreaterThan(0);
+
+    await first.getByLabel('口播稿').fill(revisedNarration);
+    await expect(firstAudio).toHaveCount(0);
+    await expect(secondAudio).toHaveAttribute('src', unchanged);
+    await first.getByRole('button', { name: '保存并生成此镜配音', exact: true }).click();
+    await expect(firstAudio).toBeVisible({ timeout: 45000 });
+    expect(await firstAudio.getAttribute('src')).not.toBe(original);
+    await expect(secondAudio).toHaveAttribute('src', unchanged);
+
+    const changed = await firstAudio.getAttribute('src');
+    await first.getByRole('button', { name: '重配此镜', exact: true }).click();
+    await expect(firstAudio).toBeVisible({ timeout: 45000 });
+    expect(await firstAudio.getAttribute('src')).not.toBe(changed);
+    await expect(secondAudio).toHaveAttribute('src', unchanged);
+    expect((await (await page.request.get(unchanged)).body()).equals(unchangedWav)).toBe(true);
+  }
   await sheet.getByRole('button', { name: '生成视频', exact: true }).click();
   const video = sheet.locator('video');
   await expect(video).toBeVisible({ timeout: 180000 });
@@ -122,6 +165,12 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
   await download.saveAs(file);
   expect((await readFile(file)).equals(await preview.body())).toBe(true);
   if (speechAuditOrigin) {
+    const unchanged = await second.getByLabel('试听分镜 2 配音').getAttribute('src');
+    await first.getByLabel('口播稿').fill(finalNarration);
+    await sheet.getByRole('button', { name: '保存并生成视频', exact: true }).click();
+    await expect(video).toBeVisible({ timeout: 120000 });
+    expect(await video.getAttribute('src')).not.toBe(url);
+    await expect(second.getByLabel('试听分镜 2 配音')).toHaveAttribute('src', unchanged!);
     const audit = await page.request.get(new URL('/__tattoo_speech_audit', speechAuditOrigin).href);
     expect(audit.ok()).toBe(true);
     const calls = (await audit.json()) as {
@@ -136,7 +185,7 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
         .slice(1)
         .map((call) => call.input)
         .join(''),
-    ).toBe(narration + secondNarration);
+    ).toBe(narration + secondNarration + revisedNarration + revisedNarration + finalNarration);
     for (const call of calls) {
       expect(call).toMatchObject({
         model: 'test-narrator',

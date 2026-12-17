@@ -56,13 +56,35 @@ export class DouyinVideoController {
     return { data: await this.videos.generateClip(article, revision, index, body) };
   }
 
+  @Post('scenes/:index/narration') async generateNarration(
+    @Param('articleId', ParseUUIDPipe) article: string,
+    @Param('revisionId', ParseUUIDPipe) revision: string,
+    @Param('index', ParseIntPipe) index: number,
+    @Body() body: unknown,
+  ) {
+    return { data: await this.videos.generateNarration(article, revision, index, body) };
+  }
+
+  @Get('narration/:attemptId') async narration(
+    @Param('articleId', ParseUUIDPipe) article: string,
+    @Param('revisionId', ParseUUIDPipe) revision: string,
+    @Param('attemptId', ParseUUIDPipe) attemptId: string,
+    @Res() response: Response,
+  ) {
+    this.sendMedia(
+      response,
+      await this.videos.narrationFile(article, revision, attemptId),
+      'audio/wav',
+    );
+  }
+
   @Get('clips/:attemptId') async clip(
     @Param('articleId', ParseUUIDPipe) article: string,
     @Param('revisionId', ParseUUIDPipe) revision: string,
     @Param('attemptId', ParseUUIDPipe) attemptId: string,
     @Res() response: Response,
   ) {
-    this.sendVideo(response, await this.videos.clipFile(article, revision, attemptId));
+    this.sendMedia(response, await this.videos.clipFile(article, revision, attemptId), 'video/mp4');
   }
 
   @Get('files/:artifactId') async file(
@@ -75,13 +97,13 @@ export class DouyinVideoController {
     const file = await this.videos.videoFile(article, revision, artifact);
     if (download === '1')
       response.attachment(file.title.replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, '_') + '.mp4');
-    this.sendVideo(response, file.path);
+    this.sendMedia(response, file.path, 'video/mp4');
   }
 
-  private sendVideo(response: Response, path: string) {
+  private sendMedia(response: Response, path: string, type: string) {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-store');
-    response.type('video/mp4');
+    response.type(type);
     // Express handles byte ranges, conditional requests and backpressure for HTML video playback.
     response.sendFile(path, { cacheControl: false }, (error) => {
       if (error && !response.headersSent)

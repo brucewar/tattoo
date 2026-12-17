@@ -7,7 +7,7 @@
 为个人与 NAS 自托管准备的内容工作台。收集资料、AI 创作、编辑修订，再把确认后的文章存入微信公众号草稿。
 
 [![CI](https://github.com/brucewar/tattoo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/brucewar/tattoo/actions/workflows/ci.yml)
-[![版本](https://img.shields.io/badge/版本-0.1.0--rc.5-35634e)](docs/RELEASE-NOTES.md)
+[![版本](https://img.shields.io/badge/版本-0.1.0--rc.6-35634e)](docs/RELEASE-NOTES.md)
 [![Docker](https://img.shields.io/badge/GHCR-linux%2Famd64-2496ED?logo=docker&logoColor=white)](docs/DEPLOYMENT.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -48,13 +48,13 @@
 
 ## 快速部署
 
-本页使用 **`0.1.0-rc.5` 候选版**。抖音短片支持独立配置语音模型，保存音色后即可试听并为定稿配音。镜像摘要及其他更新见[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.5)和[版本说明](docs/RELEASE-NOTES.md)。
+本页使用 **`0.1.0-rc.6` 候选版**。抖音短片支持逐镜试听与重配音，合成时复用口播和语音配置一致的音频。镜像摘要及其他更新见[标签流水线](https://github.com/brucewar/tattoo/actions?query=branch%3Av0.1.0-rc.6)和[版本说明](docs/RELEASE-NOTES.md)。
 
 | 部署项     | 说明                                                                  |
 | ---------- | --------------------------------------------------------------------- |
 | 容器环境   | Docker Engine + Docker Compose v2，支持 Linux 容器及 `--wait` 参数    |
 | 支持平台   | **`linux/amd64`（x86-64）**；当前没有 ARM 镜像                        |
-| 应用镜像   | `ghcr.io/brucewar/tattoo:0.1.0-rc.5`                                  |
+| 应用镜像   | `ghcr.io/brucewar/tattoo:0.1.0-rc.6`                                  |
 | 运行容器   | API、Worker、PostgreSQL 共 3 个；API 与 Worker 共用同一个 Tattoo 镜像 |
 | 访问与存储 | 默认端口 `8080`；数据库与图片分别使用持久卷                           |
 | 主机依赖   | 运行服务无需安装 Node.js、npm 或下载源码                              |
@@ -66,9 +66,9 @@
 ```bash
 mkdir tattoo
 cd tattoo
-curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.5/compose.yaml -o compose.yaml
-docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.5
-docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.5 node scripts/configure.mjs --output /config/.env
+curl -fL https://raw.githubusercontent.com/brucewar/tattoo/v0.1.0-rc.6/compose.yaml -o compose.yaml
+docker pull ghcr.io/brucewar/tattoo:0.1.0-rc.6
+docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$(pwd),target=/config" ghcr.io/brucewar/tattoo:0.1.0-rc.6 node scripts/configure.mjs --output /config/.env
 ```
 
 生成器会创建随机管理员密码、数据库密码与加密主密钥，并拒绝覆盖已有 `.env`。

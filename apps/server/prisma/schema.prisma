@@ -428,6 +428,7 @@ model DouyinVideo {
   speechModelVersion Int?
   renderCheckAt    DateTime     @default(now())
   clips            DouyinClip[]
+  narrations       DouyinNarration[]
   renderId    String?          @db.Uuid
   artifactId  String?          @db.Uuid
   error       String?
@@ -475,4 +476,37 @@ model DouyinClipRequest {
   clip       DouyinClip  @relation(fields: [clipId], references: [id], onDelete: Cascade)
 
   @@index([clipId])
+}
+
+enum DouyinNarrationState {
+  QUEUED
+  RUNNING
+  READY
+  FAILED
+}
+
+model DouyinNarration {
+  id           String                @id @default(uuid()) @db.Uuid
+  videoId      String                @db.Uuid
+  video        DouyinVideo           @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  key          String
+  text         String
+  modelVersion Int?
+  state        DouyinNarrationState  @default(QUEUED)
+  attemptId    String                @unique @default(uuid()) @db.Uuid
+  captions     Json?
+  error        String?
+  updatedAt    DateTime              @updatedAt
+  requests     DouyinNarrationRequest[]
+
+  @@unique([videoId, key])
+  @@index([state, updatedAt])
+}
+
+model DouyinNarrationRequest {
+  requestKey  String          @id @db.Uuid
+  narrationId String          @db.Uuid
+  narration   DouyinNarration @relation(fields: [narrationId], references: [id], onDelete: Cascade)
+
+  @@index([narrationId])
 }

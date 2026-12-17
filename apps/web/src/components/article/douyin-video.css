@@ -80,6 +80,17 @@
   margin-top: 6px;
 }
 
+.douyin-narration {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.douyin-narration audio {
+  width: min(100%, 26rem);
+}
+
 .douyin-speech {
   display: flex;
   align-items: center;

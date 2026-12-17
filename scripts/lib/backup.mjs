@@ -548,6 +548,12 @@ export const restoredTasksSql = `
         "updatedAt"=CURRENT_TIMESTAMP
         WHERE state IN ('QUEUED', 'SUBMITTING', 'POLLING', 'DOWNLOADING');
     END IF;
+    IF to_regclass('"DouyinNarration"') IS NOT NULL THEN
+      UPDATE "DouyinNarration" SET state='FAILED',
+        error='备份恢复后已暂停旧配音，原实例可能已调用模型。请确认后重试。',
+        "updatedAt"=CURRENT_TIMESTAMP
+        WHERE state IN ('QUEUED', 'RUNNING');
+    END IF;
     IF to_regclass('"DouyinVideo"') IS NOT NULL THEN
       UPDATE "DouyinVideo" SET state='RENDER_FAILED', "renderId"=NULL,
         error='备份恢复后已暂停合成。请先核对分镜素材，再重新生成视频。',

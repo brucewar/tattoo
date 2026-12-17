@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { SpeechProvider } from '../ai/speech-provider';
@@ -349,6 +349,113 @@ async function checkMotionScene(
   throw new DouyinRenderError(`第 ${index + 1} 个分镜没有可用的动态视频流。`);
 }
 
+type SpeechSource = Pick<SpeechProvider, 'synthesize'> | null;
+
+export type RenderedNarration = { path: string; captions: Caption[] };
+
+export async function synthesizeDouyinNarration(
+  narration: string,
+  outputPath: string,
+  { signal, speechProvider }: { signal?: AbortSignal; speechProvider?: SpeechSource } = {},
+): Promise<RenderedNarration> {
+  const destination = resolve(outputPath);
+  const work = douyinRenderWorkPath(destination);
+  await mkdir(dirname(destination), { recursive: true });
+  await mkdir(work);
+  const audioFiles: string[] = [];
+  try {
+    const useWindowsVoice = !speechProvider && process.platform === 'win32';
+    if (useWindowsVoice) await writeFile(join(work, 'speech.vbs'), windowsSpeechScript);
+    const phrases = speechPhrases(narration);
+    if (!phrases.length) throw new DouyinRenderError('请填写分镜口播稿。');
+    const captions: Caption[] = [];
+    let duration = 0;
+    for (const phrase of phrases) {
+      const audio = `speech-${audioFiles.length}.wav`;
+      if (speechProvider) {
+        const mp3 = await speechProvider.synthesize(phrase, signal);
+        await writeFile(join(work, 'narration.mp3'), mp3);
+        // Decode only MP3 and normalize every phrase before measuring durations and concatenating.
+        await run(
+          'ffmpeg',
+          [
+            '-nostdin',
+            '-v',
+            'error',
+            '-xerror',
+            '-abort_on',
+            'empty_output',
+            '-protocol_whitelist',
+            'file',
+            '-f',
+            'mp3',
+            '-i',
+            'narration.mp3',
+            '-map',
+            '0:a:0',
+            '-ac',
+            '1',
+            '-ar',
+            '24000',
+            '-c:a',
+            'pcm_s16le',
+            audio,
+          ],
+          work,
+          signal,
+          '语音模型返回的 MP3 无法解码，请检查语音服务后重试。',
+        );
+      } else if (useWindowsVoice) {
+        await writeFile(join(work, 'narration.txt'), '\ufeff' + phrase, 'utf16le');
+        await run('cscript.exe', ['//NoLogo', '//B', 'speech.vbs', audio], work, signal);
+      } else {
+        await writeFile(join(work, 'narration.txt'), phrase);
+        await run(
+          'espeak-ng',
+          ['-b', '1', '-v', 'cmn', '-s', '160', '-w', audio, '-f', 'narration.txt'],
+          work,
+          signal,
+        );
+      }
+      const seconds = await speechDuration(join(work, audio));
+      captions.push({ text: phrase, start: duration, end: duration + seconds });
+      duration += seconds;
+      audioFiles.push(audio);
+    }
+    await writeFile(
+      join(work, 'audio.list'),
+      audioFiles.map((file) => "file '" + file + "'").join('\n'),
+    );
+    await run(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-v',
+        'error',
+        '-xerror',
+        '-f',
+        'concat',
+        '-i',
+        'audio.list',
+        '-ar',
+        '24000',
+        '-ac',
+        '1',
+        '-c:a',
+        'pcm_s16le',
+        'narration.wav',
+      ],
+      work,
+      signal,
+    );
+    signal?.throwIfAborted();
+    await rename(join(work, 'narration.wav'), destination);
+    return { path: destination, captions };
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 /** Render a self-contained, browser-playable H.264/AAC portrait MP4. The destination
  * becomes visible only after all scenes, voice clips, and the final mux succeed. */
 export async function renderDouyinVideo(
@@ -357,7 +464,12 @@ export async function renderDouyinVideo(
   {
     signal,
     speechProvider,
-  }: { signal?: AbortSignal; speechProvider?: Pick<SpeechProvider, 'synthesize'> | null } = {},
+    narrationFor,
+  }: {
+    signal?: AbortSignal;
+    speechProvider?: SpeechSource;
+    narrationFor?: (index: number) => Promise<RenderedNarration>;
+  } = {},
 ) {
   if (!project.scenes.length) throw new DouyinRenderError('请先填写分镜。');
   const destination = resolve(outputPath);
@@ -377,66 +489,19 @@ export async function renderDouyinVideo(
         await checkMotionScene(scene, index, work, signal);
       }
     }
-    const useWindowsVoice = !speechProvider && process.platform === 'win32';
-    if (useWindowsVoice) await writeFile(join(work, 'speech.vbs'), windowsSpeechScript);
     for (const [index, scene] of project.scenes.entries()) {
       signal?.throwIfAborted();
-      const phrases = speechPhrases(scene.narration);
-      if (!phrases.length) throw new DouyinRenderError(`第 ${index + 1} 个分镜缺少口播稿。`);
-      const captions: Caption[] = [];
-      let duration = 0;
-      for (const phrase of phrases) {
-        const audio = `speech-${audioFiles.length}.wav`;
-        if (speechProvider) {
-          const mp3 = await speechProvider.synthesize(phrase, signal);
-          await writeFile(join(work, 'narration.mp3'), mp3);
-          // Decode only MP3 and normalize every phrase before measuring durations and concatenating.
-          await run(
-            'ffmpeg',
-            [
-              '-nostdin',
-              '-v',
-              'error',
-              '-xerror',
-              '-abort_on',
-              'empty_output',
-              '-protocol_whitelist',
-              'file',
-              '-f',
-              'mp3',
-              '-i',
-              'narration.mp3',
-              '-map',
-              '0:a:0',
-              '-ac',
-              '1',
-              '-ar',
-              '24000',
-              '-c:a',
-              'pcm_s16le',
-              audio,
-            ],
-            work,
-            signal,
-            '语音模型返回的 MP3 无法解码，请检查语音服务后重试。',
-          );
-        } else if (useWindowsVoice) {
-          await writeFile(join(work, 'narration.txt'), '\ufeff' + phrase, 'utf16le');
-          await run('cscript.exe', ['//NoLogo', '//B', 'speech.vbs', audio], work, signal);
-        } else {
-          await writeFile(join(work, 'narration.txt'), phrase);
-          await run(
-            'espeak-ng',
-            ['-b', '1', '-v', 'cmn', '-s', '160', '-w', audio, '-f', 'narration.txt'],
-            work,
-            signal,
-          );
-        }
-        const seconds = await speechDuration(join(work, audio));
-        captions.push({ text: phrase, start: duration, end: duration + seconds });
-        duration += seconds;
-        audioFiles.push(audio);
-      }
+      if (!scene.narration.trim())
+        throw new DouyinRenderError(`第 ${index + 1} 个分镜缺少口播稿。`);
+      const audio = `speech-${index}.wav`;
+      const path = join(work, audio);
+      const prepared = narrationFor
+        ? await narrationFor(index)
+        : await synthesizeDouyinNarration(scene.narration, path, { signal, speechProvider });
+      if (narrationFor) await copyFile(prepared.path, path);
+      const { captions } = prepared;
+      const duration = await speechDuration(path);
+      audioFiles.push(audio);
       elapsed += duration;
       const frames = Math.ceil(elapsed * fps) - totalFrames;
       totalFrames += frames;
