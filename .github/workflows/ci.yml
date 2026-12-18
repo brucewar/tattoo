@@ -7,6 +7,57 @@ on:
 permissions:
   contents: read
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/release-version.mjs check
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm test
+  security:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Block high and critical advisories introduced by the PR
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          baseline=$(mktemp -d)
+          git archive "$BASE" -- package.json package-lock.json apps/server/package.json apps/web/package.json packages/contracts/package.json | tar -x -C "$baseline"
+          node scripts/check-dependencies.mjs "$baseline"
+      - uses: actions/dependency-review-action@595b5aeba73380359d98a5e087f648dbb0edce1b # v4.7.3
+        if: vars.DEPENDENCY_REVIEW == 'true'
+        with:
+          fail-on-severity: high
+      - name: Scan new commits for leaked credentials
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" -w /repo \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            zricethezav/gitleaks:v8.24.3 git --redact --no-banner --log-opts="$BASE..$HEAD_SHA" .
+  demo:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/demo.yml
   verify:
     runs-on: ubuntu-latest
     services:
@@ -35,9 +86,8 @@ jobs:
       - run: npm ci
       - name: Install local video rendering dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-noto-cjk
-      - run: npm run format:check
-      - run: npm run typecheck
-      - run: npm test
+      - run: npm run db:generate
+      - run: npm run build -w @tattoo/contracts
       - name: Verify a real narrated portrait MP4
         env:
           TATTOO_TEST_DOUYIN_RENDER: '1'
@@ -53,9 +103,18 @@ jobs:
       - run: node scripts/verify-foundation.mjs
       - name: Verify isolated backup and recovery
         run: npm run verify:recovery
+  merge-gate:
+    needs: [quality, security, demo, verify]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every PR check
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length == 4 and all(. == "success")' <<< "$RESULTS"
   publish:
     name: Publish GHCR image
-    needs: verify
+    needs: [verify, quality]
     if: github.event_name == 'push' && github.repository == 'brucewar/tattoo'
     runs-on: ubuntu-latest
     permissions:
@@ -121,3 +180,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.image.outputs.digest || steps.plan.outputs.reuse_digest }}
         run: node scripts/publish-image.mjs finalize
+  tag-release:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    environment: delivery
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Tag a merged version change only after verifying the main image
+        env:
+          GH_TOKEN: ${{ secrets.DELIVERY_TOKEN }}
+        run: |
+          set -euo pipefail
+          git cat-file -e HEAD^:.release-please-manifest.json 2>/dev/null || exit 0
+          git diff --quiet HEAD^ HEAD -- .release-please-manifest.json && exit 0
+          version=$(node scripts/release-version.mjs check)
+          [[ "$(git log -1 --format=%s)" == *"release $version"* ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$version" -f sha="$GITHUB_SHA" --silent
+  github-release:
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Publish release notes for the verified image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then args=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${args[@]}"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.merged_at != null and (.labels | any(.name == "autorelease: pending"))) | .number' | while read -r pr; do
+            gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --remove-label 'autorelease: pending'
+          done

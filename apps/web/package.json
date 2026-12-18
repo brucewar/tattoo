@@ -1,6 +1,6 @@
 {
   "name": "@tattoo/web",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,7 +15,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.2.0",
     "@fontsource-variable/manrope": "^5.2.0",
     "@phosphor-icons/react": "^2.1.10",
-    "@tattoo/contracts": "0.1.0",
+    "@tattoo/contracts": "0.1.0-rc.6",
     "@tiptap/extension-image": "^3.0.0",
     "@tiptap/pm": "^3.0.0",
     "@tiptap/react": "^3.0.0",
