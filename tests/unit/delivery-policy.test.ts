@@ -51,11 +51,19 @@ describe('PR delivery policy', () => {
     expect(ci.jobs.publish.needs).toEqual(['verify', 'quality']);
     expect(ci.jobs.publish.if).toContain("github.event_name == 'push'");
     const review = workflow('review');
+    expect(review.on.pull_request_target).toBeUndefined();
+    expect(review.on.workflow_run).toEqual({ workflows: [ci.name], types: ['completed'] });
+    expect(review.jobs.review.if).toContain("github.event.workflow_run.conclusion == 'success'");
+    expect(review.jobs.review.if).toContain("github.event.workflow_run.event == 'pull_request'");
+    expect(review.jobs.review.if).toContain(
+      "github.event.workflow_run.path == '.github/workflows/ci.yml'",
+    );
+    expect(review.env.HEAD_SHA).toBe('${{ github.event.workflow_run.head_sha }}');
     expect(
       review.jobs.review.steps.find((step: { uses?: string }) =>
         step.uses?.startsWith('actions/checkout'),
       ).with.ref,
-    ).toBe('${{ github.event.pull_request.base.sha }}');
+    ).toBe('${{ github.sha }}');
     expect(JSON.stringify(review.jobs.review)).not.toContain('DELIVERY_TOKEN');
     expect(JSON.stringify(review.jobs.merge)).toContain('--match-head-commit');
     expect(workflow('auto-pr').on.workflow_run.workflows).toContain(workflow('branch-push').name);
