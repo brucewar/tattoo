@@ -224,10 +224,10 @@ export function buildReviewChunks(pull) {
     additions: pull.additions,
     deletions: pull.deletions,
   }));
-  for (const file of fileParts) {
+  for (const [filePosition, file] of fileParts.entries()) {
     let placed = false;
     for (let offset = 0; offset < chunks.length; offset += 1) {
-      const index = (fileParts.indexOf(file) + offset) % chunks.length;
+      const index = (filePosition + offset) % chunks.length;
       const candidate = { ...chunks[index], files: [...chunks[index].files, file] };
       try {
         buildPrompt(candidate);
@@ -314,6 +314,9 @@ export async function inferReview(input, prompt, fetcher = fetch) {
   if (!response.ok) throw new Error(`GitHub Models request failed with HTTP ${response.status}`);
   const result = await response.json();
   const content = result?.choices?.[0]?.message?.content;
+  const finishReason = result?.choices?.[0]?.finish_reason;
+  if (finishReason === 'length')
+    throw new Error('GitHub Models review was truncated by the output limit');
   if (typeof content !== 'string' || bytes(content) > MAX_MODEL_OUTPUT_BYTES)
     throw new Error('GitHub Models returned no usable review');
   return content;
@@ -370,13 +373,13 @@ export function parseReview(content, knownFiles) {
       throw new Error('Model finding cites an invalid line');
     return {
       severity: finding.severity,
-      title: finding.title.replace(CONTROL, ''),
-      body: finding.body.replace(CONTROL, ''),
+      title: redactSecrets(finding.title.replace(CONTROL, '')),
+      body: redactSecrets(finding.body.replace(CONTROL, '')),
       ...(finding.file === undefined ? {} : { file: finding.file }),
       ...(finding.line === undefined ? {} : { line: finding.line }),
     };
   });
-  return { summary: value.summary.replace(CONTROL, ''), findings };
+  return { summary: redactSecrets(value.summary.replace(CONTROL, '')), findings };
 }
 
 function safeSummaryText(value, max = 4_000) {
