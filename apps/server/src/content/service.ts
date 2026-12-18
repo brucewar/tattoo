@@ -285,7 +285,7 @@ export class ContentService {
       if (!revision.coverId) warnings.push('尚未设置封面；投递前需要补齐');
       if (!inspected.text.trim() && !inspected.assetIds.length)
         warnings.push('正文为空；投递前需要补齐');
-      const html = renderDocument(revision.document);
+      const html = renderDocument(revision.document, undefined, revision.title);
       const checked = checkWechatDraft(revision, html);
       warnings.push(
         ...checked.problems.filter(
