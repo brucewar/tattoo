@@ -1,19 +1,21 @@
 name: Delivery review
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 permissions: {}
 concurrency:
-  group: review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: review-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
 env:
-  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-  BASE_SHA: ${{ github.event.pull_request.base.sha }}
-  PR_NUMBER: ${{ github.event.pull_request.number }}
+  HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+  BASE_SHA: ${{ github.sha }}
 jobs:
   review:
-    if: github.repository == 'brucewar/tattoo'
+    if: >-
+      github.repository == 'brucewar/tattoo' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -23,17 +25,28 @@ jobs:
       statuses: write
     outputs:
       mode: ${{ steps.policy.outputs.mode }}
+      number: ${{ steps.target.outputs.number }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Mark the PR head pending
+      - name: Match a single current PR targeting the trusted main revision
+        id: target
         run: |
+          set -euo pipefail
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls?per_page=100" | jq -er \
+            --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            [.[] | select(.state=="open" and .head.sha==$head and .base.ref=="main" and
+              .base.repo.full_name==$repo and .base.sha==$base)] |
+            if length==1 then .[0].number else empty end')
+          [[ "$number" =~ ^[0-9]+$ ]]
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "PR_NUMBER=$number" >> "$GITHUB_ENV"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent -f context=delivery-review -f state=pending \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-      # Only run code on the trusted base. Never execute the PR checkout or its dependencies.
+      # Only run the trusted main checkout, never a PR artifact, dependency or cache.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -46,7 +59,7 @@ jobs:
           REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
         run: node scripts/review-pr.mjs
       - name: Report review against the current PR head
-        if: always() && !cancelled()
+        if: always() && !cancelled() && steps.target.outcome == 'success'
         env:
           RESULT: ${{ job.status }}
         run: |
@@ -60,31 +73,11 @@ jobs:
     if: needs.review.outputs.mode == 'auto' && vars.AUTO_MERGE == 'true'
     runs-on: ubuntu-latest
     environment: delivery
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      pull-requests: read
-      checks: read
     steps:
-      - name: Wait for the required build on this PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for attempt in {1..120}; do
-            pr=$(gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --json state,headRefOid,isDraft,mergeStateStatus,statusCheckRollup)
-            jq -e --arg sha "$HEAD_SHA" '.headRefOid==$sha and .state=="OPEN" and (.isDraft|not)' <<< "$pr" >/dev/null || exit 1
-            result=$(jq -r '[.statusCheckRollup[] | select(.name=="merge-gate" and .workflowName=="CI")][0].conclusion // ""' <<< "$pr")
-            case "$result" in
-              SUCCESS) exit 0 ;;
-              '') sleep 20 ;;
-              *) exit 1 ;;
-            esac
-          done
-          exit 1
       - name: Squash only the reviewed revision under active branch rules
         env:
           GH_TOKEN: ${{ secrets.DELIVERY_TOKEN }}
+          PR_NUMBER: ${{ needs.review.outputs.number }}
         run: |
           set -euo pipefail
           : "${GH_TOKEN:?Set delivery environment secret DELIVERY_TOKEN}"
@@ -92,4 +85,6 @@ jobs:
             any(.[]; .type=="pull_request") and
             any(.[]; .type=="required_status_checks" and .parameters.strict_required_status_checks_policy and
               ([.parameters.required_status_checks[].context] | contains(["merge-gate", "delivery-review"])))' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" '
+            .state=="open" and (.draft|not) and .base.ref=="main" and .base.sha==$base and .head.sha==$head' >/dev/null
           gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA"
