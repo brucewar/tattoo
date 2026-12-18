@@ -30,9 +30,22 @@ export function deliveryPolicy(pr, files) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { pull_request: pr, repository } = JSON.parse(
-    readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'),
+  const { repository } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  const { PR_NUMBER, HEAD_SHA, BASE_SHA } = process.env;
+  if (!/^\d+$/.test(PR_NUMBER ?? '')) throw new Error('Invalid PR number');
+  const pr = JSON.parse(
+    execFileSync('gh', ['api', `repos/${repository.full_name}/pulls/${PR_NUMBER}`], {
+      encoding: 'utf8',
+    }),
   );
+  if (
+    pr.state !== 'open' ||
+    pr.base.ref !== 'main' ||
+    pr.head.sha !== HEAD_SHA ||
+    pr.base.sha !== BASE_SHA ||
+    pr.base.repo.full_name !== repository.full_name
+  )
+    throw new Error('Pull request changed after CI');
   const listing = execFileSync(
     'gh',
     [
