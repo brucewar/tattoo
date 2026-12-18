@@ -1,6 +1,6 @@
 {
   "name": "@tattoo/server",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.6",
   "private": true,
   "scripts": {
     "dev": "tsx watch src/main.ts",
@@ -16,7 +16,7 @@
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@prisma/client": "6.19.0",
-    "@tattoo/contracts": "0.1.0",
+    "@tattoo/contracts": "0.1.0-rc.6",
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",

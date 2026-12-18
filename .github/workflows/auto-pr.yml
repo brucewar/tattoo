@@ -1,0 +1,49 @@
+name: Open PR
+on:
+  workflow_run:
+    workflows: ['Branch push']
+    types: [completed]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: open-pr-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+jobs:
+  open:
+    if: >-
+      github.repository == 'brucewar/tattoo' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: delivery
+    steps:
+      # workflow_run uses main. Never load a branch checkout, cache or artifact here.
+      - name: Open one PR for the current branch tip
+        env:
+          GH_TOKEN: ${{ secrets.DELIVERY_TOKEN || github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          TIP: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" =~ ^(feat|fix|docs|refactor|chore|ci|test|perf|hotfix)/[a-zA-Z0-9_./-]+$ ]] || exit 0
+          repo="$GITHUB_REPOSITORY"
+          tip=$(gh api "repos/$repo/git/ref/heads/$BRANCH" --jq .object.sha)
+          [[ "$tip" == "$TIP" ]] || exit 0
+          existing=$(gh api -X GET "repos/$repo/pulls" -f state=open -f base=main -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq 'length')
+          [[ "$existing" == 0 ]] || exit 0
+          ahead=$(gh api "repos/$repo/compare/main...$TIP" --jq .ahead_by)
+          [[ "$ahead" -gt 0 ]] || exit 0
+          subject=$(gh api "repos/$repo/commits/$TIP" --jq '.commit.message | split("\n")[0]')
+          conventional='^(feat|fix|docs|refactor|chore|ci|test|perf|build|revert)(\([^)]+\))?!?:[[:space:]]'
+          if ! [[ "$subject" =~ $conventional ]]; then
+            kind=${BRANCH%%/*}
+            if [[ "$kind" == hotfix ]]; then kind=fix; fi
+            subject="$kind: ${BRANCH#*/}"
+          fi
+          gh pr create --repo "$repo" --head "$BRANCH" --base main --title "$subject" \
+            --body "## 变更说明
+          比较 [main 与当前提交](https://github.com/$repo/compare/main...$TIP)。请补充使用场景和未覆盖的限制。
+
+          ## 验证
+          构建、测试和审查结果见本 PR 的 Checks。"
