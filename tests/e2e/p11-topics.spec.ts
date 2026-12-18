@@ -80,7 +80,7 @@ async function startCreation(page: Page, dialog: Locator, topic: string) {
     page.waitForResponse(
       (value) => value.url().endsWith('/api/v1/ai/topics') && value.request().method() === 'POST',
     ),
-    dialog.getByRole('button', { name: '生成文章和封面', exact: true }).click(),
+    dialog.getByRole('button', { name: '生成图文', exact: true }).click(),
   ]);
   expect(response.ok(), await response.text()).toBe(true);
   expect(response.request().postDataJSON()).toEqual({ topic, requestKey: expect.any(String) });
@@ -135,10 +135,12 @@ test('单个主题自动生成图文，跨刷新继续，成稿可编辑预览�
   const completed = await complete(page, dialog, created.id);
   const after = await audit();
   expect(after.calls.text).toBe(before.calls.text + 1);
-  expect(after.calls.image).toBe(before.calls.image + 1);
-  expect(after.requests.at(-2)?.prompt).toContain(topic);
-  expect(after.requests.at(-1)?.prompt).toContain('AI 生成测试文章');
-  expect(after.requests.at(-1)?.prompt).toContain('人工审阅后保存');
+  expect(after.calls.image).toBe(before.calls.image + 2);
+  const [articleRequest, coverRequest, illustrationRequest] = after.requests.slice(-3);
+  expect(articleRequest?.prompt).toContain(topic);
+  expect(coverRequest?.prompt).toContain('AI 生成测试文章');
+  expect(coverRequest?.prompt).toContain('人工审阅后保存');
+  expect(illustrationRequest?.prompt).toContain('这是一篇由隔离模型接口返回的测试文章');
   expect((await wechatAudit()).calls.draft).toBe(wechatBefore.calls.draft);
   expect((await (await page.request.get('/api/v1/articles')).json()).data.total).toBe(
     articlesBefore + 1,
@@ -160,6 +162,12 @@ test('单个主题自动生成图文，跨刷新继续，成稿可编辑预览�
   ).data as Article;
   expect(original.coverId).toBeTruthy();
   expect(original.version).toBe(1);
+  expect(original.document.content?.map((node) => node.type)).toEqual([
+    'heading',
+    'paragraph',
+    'image',
+    'paragraph',
+  ]);
   const title = '主题创作成稿-' + randomUUID().slice(0, 8);
   await page.getByLabel('标题', { exact: true }).fill(title);
   const [saved] = await Promise.all([
@@ -218,7 +226,7 @@ test('单个主题自动生成图文，跨刷新继续，成稿可编辑预览�
   expect((await wechatAudit()).calls.draft).toBe(wechatBefore.calls.draft + 1);
 });
 
-test('封面失败保留文章，仅重试封面且断线刷新后取回同一请求', async ({ page }) => {
+test('封面失败保留文章，重试封面且断线刷新后取回同一请求', async ({ page }) => {
   test.setTimeout(90000);
   await login(page);
   await configure(page);
@@ -230,7 +238,7 @@ test('封面失败保留文章，仅重试封面且断线刷新后取回同一�
     dialog,
     '封面失败后保留文章-' + randomUUID().slice(0, 6),
   );
-  await expect(dialog.getByRole('button', { name: '仅重新生成封面', exact: true })).toBeVisible({
+  await expect(dialog.getByRole('button', { name: '重新生成封面', exact: true })).toBeVisible({
     timeout: 30000,
   });
   const failed = await readTask(page, created.id);
@@ -262,7 +270,7 @@ test('封面失败保留文章，仅重试封面且断线刷新后取回同一�
   const retryRoute = `**/api/v1/ai/topics/${created.id}/retry-cover`;
   await page.route(retryRoute, disconnect);
   try {
-    await dialog.getByRole('button', { name: '仅重新生成封面', exact: true }).click();
+    await dialog.getByRole('button', { name: '重新生成封面', exact: true }).click();
     await intercepted;
     await expect(
       dialog.getByRole('button', { name: '取回上次创作请求', exact: true }),
@@ -288,7 +296,7 @@ test('封面失败保留文章，仅重试封面且断线刷新后取回同一�
   expect(completed.coverJobId).not.toBe(failed.coverJobId);
   const after = await audit();
   expect(after.calls.text).toBe(before.calls.text + 1);
-  expect(after.calls.image).toBe(before.calls.image + 2);
+  expect(after.calls.image).toBe(before.calls.image + 3);
 });
 
 test.describe('窄屏主题创作与请求恢复', () => {
@@ -322,7 +330,7 @@ test.describe('窄屏主题创作与请求恢复', () => {
     };
     await page.route('**/api/v1/ai/topics', disconnect);
     try {
-      await dialog.getByRole('button', { name: '生成文章和封面', exact: true }).click();
+      await dialog.getByRole('button', { name: '生成图文', exact: true }).click();
       await intercepted;
       await expect(
         dialog.getByRole('button', { name: '取回上次创作请求', exact: true }),
@@ -348,7 +356,7 @@ test.describe('窄屏主题创作与请求恢复', () => {
     await complete(page, dialog, committed!.id);
     expect((await audit()).calls).toEqual({
       text: before.calls.text + 1,
-      image: before.calls.image + 1,
+      image: before.calls.image + 2,
     });
     const size = await page.evaluate(() => ({
       width: document.documentElement.clientWidth,
@@ -365,12 +373,12 @@ test.describe('窄屏主题创作与请求恢复', () => {
     page.on('request', (request) => {
       if (request.method() === 'POST' && request.url().endsWith('/api/v1/ai/topics')) submissions++;
     });
-    await dialog.getByRole('button', { name: '生成文章和封面', exact: true }).click();
+    await dialog.getByRole('button', { name: '生成图文', exact: true }).click();
     await expect(dialog.getByRole('alert')).toContainText('尚未发起生成');
     expect(submissions).toBe(0);
     expect((await audit()).calls).toEqual({
       text: before.calls.text + 1,
-      image: before.calls.image + 1,
+      image: before.calls.image + 2,
     });
     await page.screenshot({
       path: testInfo.outputPath('topic-creation-mobile.png'),

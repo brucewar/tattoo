@@ -337,7 +337,7 @@ export class WechatService implements PlatformDraftAdapter {
         '请重新上传封面后再试',
         { invalidCover: true },
       );
-    const html = renderDocument(input.document, input.imageUrls);
+    const html = renderDocument(input.document, input.imageUrls, input.title);
     return {
       html,
       payload: {
