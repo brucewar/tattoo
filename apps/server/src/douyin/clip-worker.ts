@@ -43,7 +43,7 @@ export async function recoverDouyinClips(db: Database, storagePath = loadConfig(
         where,
         data: {
           state: 'UNCERTAIN',
-          error: '上次提交已中断，任务编号未取回。请先到方舟控制台核对，再决定是否重新生成。',
+          error: '上次提交已中断，任务编号未取回。请先到原视频服务核对，再决定是否重新生成。',
         },
       });
       continue;
@@ -111,7 +111,7 @@ async function submit(
         error: message(
           error,
           uncertain
-            ? '方舟任务结果未取回，请先核对后再生成。'
+            ? '视频任务结果未取回，请先核对后再生成。'
             : '提交镜头生成失败，请检查视频模型配置。',
         ),
       },
@@ -157,7 +157,7 @@ async function poll(
       where: claim,
       data: {
         state: 'UNCERTAIN',
-        error: '镜头生成超出等待时间或缺少任务编号，请到方舟控制台核对。',
+        error: '镜头生成超出等待时间或缺少任务编号，请到原视频服务核对。',
       },
     });
     return true;
@@ -170,7 +170,7 @@ async function poll(
       where: claim,
       data: {
         state: 'UNCERTAIN',
-        error: message(error, '无法使用提交任务时的视频模型配置，请到方舟控制台核对。'),
+        error: message(error, '无法使用提交任务时的视频模型配置，请到原视频服务核对。'),
       },
     });
     return true;
@@ -187,10 +187,14 @@ async function poll(
       });
       return true;
     }
-    if (result.status === 'failed') {
+    if (result.status !== 'succeeded') {
       await db.douyinClip.updateMany({
         where: claim,
-        data: { state: 'FAILED', error: result.error, retryCount: 0 },
+        data: {
+          state: result.status === 'failed' ? 'FAILED' : 'UNCERTAIN',
+          error: result.error,
+          retryCount: 0,
+        },
       });
       return true;
     }
@@ -219,7 +223,7 @@ async function poll(
         state: exhausted ? 'UNCERTAIN' : 'POLLING',
         retryCount: failures,
         nextPollAt: new Date(Date.now() + Math.min(300_000, pollIntervalMs * 2 ** failures)),
-        error: exhausted ? reason + ' 已暂停查询，请核对方舟任务记录。' : reason,
+        error: exhausted ? reason + ' 已暂停查询，请到原视频服务核对任务。' : reason,
       },
     });
   }

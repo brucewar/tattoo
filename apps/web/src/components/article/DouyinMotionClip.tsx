@@ -87,7 +87,7 @@ export function DouyinMotionClip({
       {clip?.error && <p className="inline-error">{clip.error}</p>}
       {taskId && (
         <div className="form-field">
-          <label htmlFor={`douyin-clip-task-${index}`}>方舟任务编号</label>
+          <label htmlFor={`douyin-clip-task-${index}`}>服务商任务编号</label>
           <Input
             id={`douyin-clip-task-${index}`}
             readOnly
@@ -99,12 +99,12 @@ export function DouyinMotionClip({
       {clip?.state === 'UNCERTAIN' && (
         <p className="form-note">
           {resumeQuery
-            ? '继续查询会使用这个任务编号，获取方舟的最新结果。'
+            ? '继续查询会使用这个任务编号，获取视频服务的最新结果。'
             : '服务商可能已收到上次请求。再次提交可能重复计费。'}
         </p>
       )}
       {clip?.state === 'FAILED' && taskId && (
-        <p className="form-note">可用这个编号到方舟核对。重试会提交新任务，可能再次计费。</p>
+        <p className="form-note">可用这个编号到原视频服务核对。重试会提交新任务，可能再次计费。</p>
       )}
       {clip?.state === 'READY' && clip.previewUrl && (
         <ClipPlayer key={clip.previewUrl} index={index} url={clip.previewUrl} />

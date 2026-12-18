@@ -10,7 +10,7 @@ import { WechatService } from '../../apps/server/src/platforms/wechat/service';
 import { checkWechatDraft } from '../../apps/server/src/platforms/wechat/check';
 import { isWechatImageUrl } from '../../apps/server/src/platforms/wechat/image-url';
 import { WECHAT_LIMITS } from '../../apps/server/src/platforms/wechat/limits';
-import { validateWechat } from '../../apps/server/src/platforms/wechat/renderer';
+import { renderDocument, validateWechat } from '../../apps/server/src/platforms/wechat/renderer';
 
 const coverId = '078e32a9-9e61-462f-8dd5-c59ab916296b';
 const imageId = '278e32a9-9e61-462f-8dd5-c59ab916296b';
@@ -151,6 +151,46 @@ describe('官方微信草稿规则与最终产物', () => {
         imageUrls: { [imageId]: 'https://evil.example/image' },
       }),
     ).toThrow('平台上传地址');
+  });
+  it('预览与微信草稿正文使用同一套分层文字颜色，配色随稿件标题变化', () => {
+    const wechat = adapter();
+    const document: DraftContent['document'] = {
+      type: 'doc',
+      content: [
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '主标题' }] },
+        { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: '分节标题' }] },
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: '正文' },
+            { type: 'text', text: '重点', marks: [{ type: 'bold' }] },
+          ],
+        },
+        {
+          type: 'blockquote',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: '引文' }] }],
+        },
+      ],
+    };
+    const headings = ['专题 A', '专题 B', '专题 C'].map((title) => {
+      const prepared = wechat.prepareDraft({
+        ...input,
+        document,
+        title,
+        coverReference: 'cover',
+        imageUrls: {},
+      });
+      const html = renderDocument(document, undefined, title);
+      expect(prepared.html).toBe(html);
+      expect(prepared.payload).toMatchObject({ articles: [{ content: html }] });
+      const colors = [...html.matchAll(/<(h2|h3|p|strong) style="[^"]*?color:(#[\da-f]{6});/g)].map(
+        ([, , color]) => color,
+      );
+      expect(colors).toHaveLength(5);
+      expect(new Set(colors).size).toBe(5);
+      return colors[0];
+    });
+    expect(new Set(headings).size).toBe(3);
   });
   it('替换后变长的微信图片地址必须重新校验最终HTML', () => {
     const wechat = adapter();

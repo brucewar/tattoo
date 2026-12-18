@@ -6,10 +6,12 @@ export const aiCapabilities = ['text', 'image', 'video', 'speech'] as const;
 export type AiCapability = (typeof aiCapabilities)[number];
 export const aiTextProtocols = ['chat-completions', 'responses', 'anthropic-messages'] as const;
 export type AiTextProtocol = (typeof aiTextProtocols)[number];
+export const aiVideoProtocols = ['ark-video', 'zyun-video'] as const;
+export type AiVideoProtocol = (typeof aiVideoProtocols)[number];
 export const aiProtocols = [
   ...aiTextProtocols,
   'images-generations',
-  'ark-video',
+  ...aiVideoProtocols,
   'audio-speech',
 ] as const;
 export type AiProtocol = (typeof aiProtocols)[number];

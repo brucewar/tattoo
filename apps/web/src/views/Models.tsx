@@ -16,12 +16,44 @@ import type {
   AiModelConfig,
   AiModelInput,
   AiModels,
+  AiVideoProtocol,
 } from '@tattoo/contracts';
 import { api, apiBlob, ApiError, errorMessage, jsonRequest, requestId } from '../api';
 import { generationPending, useGenerationJob } from '../components/ai/Generation';
 import { isDemo } from '../demo/mode';
 
-const arkBaseUrl = 'https://ark.cn-beijing.volces.com/api/v3';
+const videoSettings = {
+  'ark-video': {
+    label: '火山方舟 · Seedance',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    endpoint: '/contents/generations/tasks',
+    model: '',
+    example: 'doubao-seedance-2-0-260128',
+    help: '填写已开通的 Seedance 文生视频模型 ID，或以 ep- 开头的推理接入点 ID。',
+  },
+  'zyun-video': {
+    label: '360 智汇云',
+    baseUrl: 'https://llm.api.zyuncs.com/v1',
+    endpoint: '/video/generations',
+    model: 'minimax/minimax-h3',
+    example: 'minimax/minimax-h3',
+    help: '填写智汇云控制台已开通的文生视频模型 ID。',
+  },
+} satisfies Record<
+  AiVideoProtocol,
+  {
+    label: string;
+    baseUrl: string;
+    endpoint: string;
+    model: string;
+    example: string;
+    help: string;
+  }
+>;
+const videoProtocolOptions = Object.entries(videoSettings).map(([value, settings]) => ({
+  value,
+  label: settings.label,
+}));
 const modelTitles: Record<AiCapability, string> = {
   text: '文本模型',
   image: '图片模型',
@@ -142,12 +174,12 @@ function ModelEditor({
     protocol: speech
       ? 'audio-speech'
       : video
-        ? 'ark-video'
+        ? (config?.protocol ?? 'ark-video')
         : image
           ? 'images-generations'
           : (config?.protocol ?? 'chat-completions'),
     anthropicMaxTokens: config?.anthropicMaxTokens ?? 4096,
-    baseUrl: config?.baseUrl ?? (video ? arkBaseUrl : ''),
+    baseUrl: config?.baseUrl ?? (video ? videoSettings['ark-video'].baseUrl : ''),
     model: config?.model ?? '',
     ...(speech ? { voice: config?.voice ?? '' } : {}),
     apiKey: '',
@@ -178,11 +210,15 @@ function ModelEditor({
   const submitting = useRef(false);
   const { job, error: jobError, loading: jobLoading, refresh } = useGenerationJob(jobId);
   const protocol = values.protocol;
+  const videoProtocol = protocol === 'zyun-video' ? 'zyun-video' : 'ark-video';
+  const selectedVideo = videoSettings[videoProtocol];
+  const switchingVideoProtocol = video && Boolean(config && config.protocol !== protocol);
+  const retainKey = Boolean(config?.hasApiKey && !switchingVideoProtocol);
   const anthropic = capability === 'text' && protocol === 'anthropic-messages';
   const endpoint = speech
     ? '/audio/speech'
     : video
-      ? '/contents/generations/tasks'
+      ? selectedVideo.endpoint
       : image
         ? '/images/generations'
         : protocol === 'responses'
@@ -207,6 +243,19 @@ function ModelEditor({
     setChanged(true);
     setNotice('');
     onDirty(true);
+  }
+  function changeVideoProtocol(next: string) {
+    if ((next !== 'ark-video' && next !== 'zyun-video') || next === protocol) return;
+    const settings = videoSettings[next];
+    const saved = config?.protocol === next ? config : null;
+    change({
+      protocol: next,
+      baseUrl: saved?.baseUrl ?? settings.baseUrl,
+      model: saved?.model ?? settings.model,
+      apiKey: '',
+      clearApiKey: false,
+    });
+    setError('');
   }
   function invalid(field: ModelField, message: string) {
     setError('');
@@ -371,7 +420,7 @@ function ModelEditor({
             {speech
               ? '用保存的口播稿为抖音视频逐镜配音。'
               : video
-                ? '使用火山方舟 Seedance 根据分镜描述生成动态画面。'
+                ? '根据分镜描述生成动态画面。'
                 : image
                   ? '用于封面和正文插图。'
                   : '用于文章生成、内容改写和视频分镜。'}
@@ -414,14 +463,22 @@ function ModelEditor({
               />
             </div>
           )}
-          {(video || speech) && (
+          {video && (
             <div className="form-field">
               <label htmlFor={fieldId('protocol')}>接口协议</label>
-              <Input
+              <Select
                 id={fieldId('protocol')}
-                value={speech ? 'OpenAI 兼容语音合成' : '火山方舟 · Seedance 视频生成'}
-                readOnly
+                value={videoProtocol}
+                disabled={fieldsDisabled}
+                onChange={changeVideoProtocol}
+                options={videoProtocolOptions}
               />
+            </div>
+          )}
+          {speech && (
+            <div className="form-field">
+              <label htmlFor={fieldId('protocol')}>接口协议</label>
+              <Input id={fieldId('protocol')} value="OpenAI 兼容语音合成" readOnly />
             </div>
           )}
           <div className="form-field">
@@ -430,7 +487,7 @@ function ModelEditor({
               id={fieldId('base-url')}
               type="url"
               required
-              placeholder={video ? arkBaseUrl : 'https://api.example.com/v1'}
+              placeholder={video ? selectedVideo.baseUrl : 'https://api.example.com/v1'}
               autoComplete="off"
               maxLength={2000}
               value={values.baseUrl}
@@ -480,12 +537,16 @@ function ModelEditor({
           )}
           <div className="form-field">
             <label htmlFor={fieldId('name')}>
-              {video ? '模型 ID 或推理接入点 ID' : '模型名称'}
+              {video
+                ? videoProtocol === 'ark-video'
+                  ? '模型 ID 或推理接入点 ID'
+                  : '模型 ID'
+                : '模型名称'}
             </label>
             <Input
               id={fieldId('name')}
               required
-              placeholder={video ? '例如 doubao-seedance-2-0-260128' : '填写服务商支持的模型名称'}
+              placeholder={video ? selectedVideo.example : '填写服务商支持的模型名称'}
               autoComplete="off"
               maxLength={200}
               value={values.model}
@@ -493,12 +554,7 @@ function ModelEditor({
               aria-describedby={fieldErrors.model ? fieldId('name-error') : undefined}
               onChange={(event) => change({ model: event.target.value })}
             />
-            {video && (
-              <p className="form-note">
-                从方舟控制台复制已开通、支持文生视频的 Seedance 模型 ID，或以 ep- 开头的推理接入点
-                ID。
-              </p>
-            )}
+            {video && <p className="form-note">{selectedVideo.help}</p>}
             {fieldErrors.model && (
               <p id={fieldId('name-error')} className="inline-error" role="alert">
                 {fieldErrors.model}
@@ -531,12 +587,13 @@ function ModelEditor({
             <Input.Password
               id={fieldId('api-key')}
               disabled={clearKey || fieldsDisabled}
+              required={switchingVideoProtocol}
               autoComplete="new-password"
               placeholder={
-                config?.hasApiKey
+                retainKey
                   ? '留空保留现有密钥'
                   : video
-                    ? '请输入方舟 API Key'
+                    ? '请输入服务商 API Key'
                     : '请输入 API Key（如需要）'
               }
               maxLength={4096}
@@ -546,9 +603,11 @@ function ModelEditor({
             />
             <p id={fieldId('api-key-help')} className="form-note">
               {video
-                ? config?.hasApiKey
-                  ? '密钥已保存，留空沿用。'
-                  : '填写有权调用此模型的方舟 API Key，密钥由后端加密保存。'
+                ? switchingVideoProtocol
+                  ? '切换协议需要填写新服务的 API Key。'
+                  : retainKey
+                    ? '密钥已保存，留空沿用。'
+                    : '填写有权调用此模型的 API Key，密钥由后端加密保存。'
                 : config?.hasApiKey
                   ? '密钥已保存，留空沿用。'
                   : '密钥由后端加密保存。使用免密本机服务时可以留空。'}
@@ -648,8 +707,8 @@ function ModelEditor({
             : '试听会调用已保存的语音模型，可能产生费用。制作视频时将使用同一音色。'
           : video
             ? isDemo
-              ? '演示版仅展示视频配置。请在自托管版中连接方舟并生成镜头。'
-              : '保存后可在文章的「制作抖音视频」中试生成一镜。方舟可能按镜头收费。'
+              ? '请在自托管版中连接视频服务并生成镜头。'
+              : '保存后可在文章的「制作抖音视频」中试生成一镜。生成可能产生费用。'
             : isDemo
               ? '演示版使用示例配置和模拟验证结果。'
               : '实际生成验证会调用当前模型，可能产生费用。'}

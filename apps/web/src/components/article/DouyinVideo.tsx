@@ -466,7 +466,7 @@ function VideoPanel({
             ) : (
               <Alert
                 type="info"
-                message="生成动态镜头需要配置有调用权限的视频模型和方舟 API Key。"
+                message="生成动态镜头需要配置有调用权限的视频模型和服务商 API Key。"
                 action={
                   <Button size="small" onClick={() => onConfigureModels('video')}>
                     前往模型配置

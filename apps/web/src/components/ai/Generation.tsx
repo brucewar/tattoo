@@ -29,6 +29,7 @@ export const protocolLabels: Record<AiProtocol, string> = {
   'images-generations': 'Images Generations',
   'audio-speech': 'OpenAI 兼容语音合成',
   'ark-video': '火山方舟 Seedance',
+  'zyun-video': '360 智汇云',
 };
 
 const states: Record<AiGenerationState, { label: string; color: string }> = {

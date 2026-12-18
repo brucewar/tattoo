@@ -17,7 +17,7 @@ export async function requireVideoModel(db: ClipDb) {
   // Pin a usable configuration until this transaction has reserved its clip jobs.
   await db.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock_shared(hashtextextended('tattoo-ai-model:video', 0))`;
   const model = await configuredVideoModel(db);
-  if (!model) throw new BadRequestException('请先到「模型配置」保存视频模型和方舟 API Key');
+  if (!model) throw new BadRequestException('请先到「模型配置」保存视频模型和服务商 API Key');
   return model;
 }
 
