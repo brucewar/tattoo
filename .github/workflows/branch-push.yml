@@ -1,0 +1,22 @@
+name: Branch push
+on:
+  push:
+    branches:
+      [
+        'feat/**',
+        'fix/**',
+        'docs/**',
+        'refactor/**',
+        'chore/**',
+        'ci/**',
+        'test/**',
+        'perf/**',
+        'hotfix/**',
+      ]
+permissions: {}
+jobs:
+  signal:
+    if: github.repository == 'brucewar/tattoo' && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - run: printf '%s\n' 'The default branch workflow will check for an existing PR.'

@@ -1,0 +1,75 @@
+name: Prepare release
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Advance the current RC or promote it to stable
+        type: choice
+        required: true
+        options: [rc, stable]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: prepare-release-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'brucewar/tattoo' && github.ref == 'refs/heads/main'
+    environment: delivery
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Determine release phase
+        id: phase
+        run: |
+          set -euo pipefail
+          current=$(node scripts/release-version.mjs check)
+          if git cat-file -e HEAD^:.release-please-manifest.json 2>/dev/null && ! git diff --quiet HEAD^ HEAD -- .release-please-manifest.json; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$current" != *-* ]]; then echo 'stable=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Maintain the next stable version PR
+        id: release
+        if: github.event_name == 'push' && steps.phase.outputs.stable == 'true' && steps.phase.outputs.changed != 'true'
+        uses: googleapis/release-please-action@16a9c90856f42705d54a6fda1823352bdc62cf38 # v4.4.0
+        with:
+          token: ${{ secrets.DELIVERY_TOKEN }}
+          skip-github-release: true
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - name: Synchronize version files in the release PR
+        if: github.event_name == 'workflow_dispatch' || steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DELIVERY_TOKEN }}
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_PR: ${{ steps.release.outputs.pr }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Set DELIVERY_TOKEN in the delivery environment}"
+          gh auth setup-git
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$CHANNEL" == rc || "$CHANNEL" == stable ]]
+            version=$(node scripts/release-version.mjs "$CHANNEL")
+            branch="release/v$version"
+          else
+            branch=$(jq -er '.headBranchName' <<< "$RELEASE_PR")
+            [[ "$branch" == release-please--branches--main* ]]
+            git fetch origin "refs/heads/$branch"
+            git merge-base --is-ancestor HEAD FETCH_HEAD
+            git diff --name-only HEAD FETCH_HEAD | grep -Ev '^(CHANGELOG.md|\.release-please-manifest.json|version.txt)$' && exit 1
+            git switch --detach FETCH_HEAD
+            version=$(node scripts/release-version.mjs sync)
+          fi
+          git add -u
+          git diff --cached --quiet || git commit -m "chore: release $version"
+          git push origin "HEAD:refs/heads/$branch"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            gh pr create --base main --head "$branch" --title "chore: release $version" --body 'Review the changelog, upgrade path, CI and image version before merging. Merging triggers the release tag.'
+          fi

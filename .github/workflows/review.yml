@@ -1,0 +1,95 @@
+name: Delivery review
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+permissions: {}
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+jobs:
+  review:
+    if: github.repository == 'brucewar/tattoo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      models: read
+      statuses: write
+    outputs:
+      mode: ${{ steps.policy.outputs.mode }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Mark the PR head pending
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent -f context=delivery-review -f state=pending \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      # Only run code on the trusted base. Never execute the PR checkout or its dependencies.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - id: policy
+        run: node scripts/delivery-policy.mjs
+      - name: Review the change with GitHub Models
+        env:
+          REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
+        run: node scripts/review-pr.mjs
+      - name: Report review against the current PR head
+        if: always() && !cancelled()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha + ":" + .base.sha')
+          [[ "$current" == "$HEAD_SHA:$BASE_SHA" ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent -f context=delivery-review -f state="$RESULT" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  merge:
+    needs: review
+    if: needs.review.outputs.mode == 'auto' && vars.AUTO_MERGE == 'true'
+    runs-on: ubuntu-latest
+    environment: delivery
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    steps:
+      - name: Wait for the required build on this PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..120}; do
+            pr=$(gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --json state,headRefOid,isDraft,mergeStateStatus,statusCheckRollup)
+            jq -e --arg sha "$HEAD_SHA" '.headRefOid==$sha and .state=="OPEN" and (.isDraft|not)' <<< "$pr" >/dev/null || exit 1
+            result=$(jq -r '[.statusCheckRollup[] | select(.name=="merge-gate" and .workflowName=="CI")][0].conclusion // ""' <<< "$pr")
+            case "$result" in
+              SUCCESS) exit 0 ;;
+              '') sleep 20 ;;
+              *) exit 1 ;;
+            esac
+          done
+          exit 1
+      - name: Squash only the reviewed revision under active branch rules
+        env:
+          GH_TOKEN: ${{ secrets.DELIVERY_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Set delivery environment secret DELIVERY_TOKEN}"
+          gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" | jq -e '
+            any(.[]; .type=="pull_request") and
+            any(.[]; .type=="required_status_checks" and .parameters.strict_required_status_checks_policy and
+              ([.parameters.required_status_checks[].context] | contains(["merge-gate", "delivery-review"])))' >/dev/null
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA"
