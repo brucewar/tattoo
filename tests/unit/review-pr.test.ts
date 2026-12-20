@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MODEL,
+  DEFAULT_REVIEW_BASE_URL,
   buildPrompt,
   buildReviewChunks,
   hasBlockingFindings,
@@ -56,13 +57,40 @@ function pullFetcher() {
   };
 }
 
-describe('Node 22 GitHub Models PR reviewer', () => {
-  it('validates trusted workflow inputs and supplies a safe default model', () => {
+describe('Node 22 OpenAI-compatible PR reviewer', () => {
+  it('validates trusted workflow inputs and separates GitHub and model credentials', () => {
     expect(reviewInput(baseEnv)).toMatchObject({
       model: DEFAULT_MODEL,
+      reviewBaseUrl: DEFAULT_REVIEW_BASE_URL,
+      githubToken: 'test-token',
+      modelApiKey: 'test-token',
       repository: 'brucewar/tattoo',
       prNumber: '7',
     });
+    expect(
+      reviewInput({
+        ...baseEnv,
+        REVIEW_BASE_URL: 'https://api.example.test/v1/',
+        REVIEW_API_KEY: 'external-key',
+        REVIEW_MODEL: 'custom-model',
+      }),
+    ).toMatchObject({
+      reviewBaseUrl: 'https://api.example.test/v1',
+      modelApiKey: 'external-key',
+      model: 'custom-model',
+    });
+    expect(() => reviewInput({ ...baseEnv, REVIEW_BASE_URL: 'http://public.example/v1' })).toThrow(
+      'HTTPS',
+    );
+    expect(() =>
+      reviewInput({ ...baseEnv, REVIEW_BASE_URL: 'https://user:pass@example.test/v1' }),
+    ).toThrow('HTTPS');
+    expect(() =>
+      reviewInput({ ...baseEnv, REVIEW_BASE_URL: 'https://example.test/v1?key=secret' }),
+    ).toThrow('HTTPS');
+    expect(() =>
+      reviewInput({ ...baseEnv, REVIEW_BASE_URL: 'https://example.test/v1', REVIEW_API_KEY: '' }),
+    ).toThrow('REVIEW_API_KEY');
     expect(() => reviewInput({ ...baseEnv, HEAD_SHA: 'unsafe' })).toThrow('SHA');
     expect(() => reviewInput({ ...baseEnv, GITHUB_REPOSITORY: 'owner/../repo' })).toThrow(
       'GITHUB_REPOSITORY',
@@ -155,10 +183,15 @@ describe('Node 22 GitHub Models PR reviewer', () => {
     expect(reviewedFiles).toHaveLength(46);
   });
 
-  it('uses the GitHub Models REST endpoint without writing to GitHub', async () => {
+  it('uses a configurable OpenAI-compatible endpoint without writing to GitHub', async () => {
     let request;
     const raw = await inferReview(
-      reviewInput({ ...baseEnv, REVIEW_MODEL: 'openai/test-model' }),
+      reviewInput({
+        ...baseEnv,
+        REVIEW_BASE_URL: 'https://api.example.test/v1/',
+        REVIEW_API_KEY: 'external-test-key',
+        REVIEW_MODEL: 'custom-model',
+      }),
       'safe prompt',
       async (url, init) => {
         request = { url, init };
@@ -166,10 +199,17 @@ describe('Node 22 GitHub Models PR reviewer', () => {
       },
     );
     expect(raw).toContain('"findings"');
-    expect(request.url).toBe('https://models.github.ai/inference/chat/completions');
+    expect(request.url).toBe('https://api.example.test/v1/chat/completions');
     expect(request.init.method).toBe('POST');
-    expect(request.init.headers.Authorization).toBe('Bearer test-token');
-    expect(JSON.parse(request.init.body).model).toBe('openai/test-model');
+    expect(request.init.headers.Authorization).toBe('Bearer external-test-key');
+    expect(request.init.headers['X-GitHub-Api-Version']).toBeUndefined();
+    expect(JSON.parse(request.init.body).model).toBe('custom-model');
+  });
+
+  it('rejects an external provider without a separate API key', () => {
+    expect(() =>
+      reviewInput({ ...baseEnv, REVIEW_BASE_URL: 'https://api.example.test/v1' }),
+    ).toThrow('REVIEW_API_KEY');
   });
 
   it('fails closed on model/network errors and renders an escaped Actions summary', async () => {
