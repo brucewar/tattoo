@@ -53,18 +53,41 @@ describe('PR delivery policy', () => {
     const review = workflow('review');
     expect(review.on.pull_request_target).toBeUndefined();
     expect(review.on.workflow_run).toEqual({ workflows: [ci.name], types: ['completed'] });
+    expect(review.on.workflow_dispatch.inputs).toEqual({
+      pr_number: expect.objectContaining({ required: true, type: 'string' }),
+      head_sha: expect.objectContaining({ required: true, type: 'string' }),
+      base_sha: expect.objectContaining({ required: true, type: 'string' }),
+    });
+    expect(review.jobs.review.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(review.jobs.review.if).toContain("github.ref == 'refs/heads/main'");
+    expect(
+      review.jobs.review.steps.find((step: { name?: string }) => step.name?.includes('Match')).run,
+    ).toContain('pulls/$INPUT_PR_NUMBER');
+    expect(
+      review.jobs.review.steps.find((step: { name?: string }) => step.name?.includes('Match')).run,
+    ).toContain('ci_ok');
+    expect(review.on.workflow_dispatch.inputs).toEqual({
+      pr_number: expect.objectContaining({ required: true, type: 'string' }),
+      head_sha: expect.objectContaining({ required: true, type: 'string' }),
+      base_sha: expect.objectContaining({ required: true, type: 'string' }),
+    });
+    expect(review.jobs.review.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(review.jobs.review.if).toContain("github.ref == 'refs/heads/main'");
     expect(review.jobs.review.if).toContain("github.event.workflow_run.conclusion == 'success'");
     expect(review.jobs.review.if).toContain("github.event.workflow_run.event == 'pull_request'");
     expect(review.jobs.review.if).toContain(
       "github.event.workflow_run.path == '.github/workflows/ci.yml'",
     );
-    expect(review.env.HEAD_SHA).toBe('${{ github.event.workflow_run.head_sha }}');
+    expect(review.env.HEAD_SHA).toContain('github.event.workflow_run.head_sha');
+    expect(review.env.HEAD_SHA).toContain('inputs.head_sha');
+    expect(review.env.BASE_SHA).toContain('inputs.base_sha');
     expect(
       review.jobs.review.steps.find((step: { uses?: string }) =>
         step.uses?.startsWith('actions/checkout'),
       ).with.ref,
     ).toBe('${{ github.sha }}');
     expect(JSON.stringify(review.jobs.review)).not.toContain('DELIVERY_TOKEN');
+    expect(JSON.stringify(review.jobs.merge)).toContain("github.event_name != 'workflow_dispatch'");
     expect(JSON.stringify(review.jobs.merge)).toContain('--match-head-commit');
     expect(workflow('auto-pr').on.workflow_run.workflows).toContain(workflow('branch-push').name);
     const ruleset = JSON.parse(readFileSync('.github/main-ruleset.json', 'utf8'));
