@@ -3,19 +3,35 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open PR number to review
+        required: true
+        type: string
+      head_sha:
+        description: Exact open PR head SHA
+        required: true
+        type: string
+      base_sha:
+        description: Exact main base SHA used by the PR
+        required: true
+        type: string
 permissions: {}
 concurrency:
-  group: review-${{ github.event.workflow_run.head_sha }}
+  group: review-${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 env:
-  HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-  BASE_SHA: ${{ github.sha }}
+  HEAD_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.head_sha || github.event.workflow_run.head_sha }}
+  BASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.base_sha || github.sha }}
 jobs:
   review:
     if: >-
-      github.repository == 'brucewar/tattoo' && github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.repository == 'brucewar/tattoo' &&
+      ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+        github.event.workflow_run.conclusion == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: delivery
@@ -31,16 +47,33 @@ jobs:
     steps:
       - name: Match a single current PR targeting the trusted main revision
         id: target
+        env:
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -euo pipefail
-          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls?per_page=100" | jq -er \
-            --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg repo "$GITHUB_REPOSITORY" '
-            [.[] | select(.state=="open" and .head.sha==$head and .base.ref=="main" and
-              .base.repo.full_name==$repo and .base.sha==$base)] |
-            if length==1 then .[0].number else empty end')
-          [[ "$number" =~ ^[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$INPUT_PR_NUMBER" =~ ^[1-9][0-9]{0,9}$ ]]
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$INPUT_PR_NUMBER")
+            number=$(jq -er --arg number "$INPUT_PR_NUMBER" --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              select((.number|tostring)==$number and .state=="open" and .base.ref=="main" and
+                .base.repo.full_name==$repo and .base.sha==$base and
+                (.head.sha|test("^[0-9a-f]{40}$")) and .head.repo.full_name==$repo) |
+              .number' <<< "$pr")
+            ci_ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" | jq -r '
+              any(.workflow_runs[]; .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success")')
+            [[ "$ci_ok" == true ]]
+          else
+            number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls?per_page=100" | jq -er \
+              --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              [.[] | select(.state=="open" and .head.sha==$head and .base.ref=="main" and
+                .base.repo.full_name==$repo and .base.sha==$base and .head.repo.full_name==$repo)] |
+              if length==1 then .[0].number else empty end')
+          fi
+          [[ "$number" =~ ^[1-9][0-9]{0,9}$ ]]
           echo "number=$number" >> "$GITHUB_OUTPUT"
           echo "PR_NUMBER=$number" >> "$GITHUB_ENV"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent -f context=delivery-review -f state=pending \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       # Only run the trusted main checkout, never a PR artifact, dependency or cache.
@@ -72,7 +105,7 @@ jobs:
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
   merge:
     needs: review
-    if: needs.review.outputs.mode == 'auto' && vars.AUTO_MERGE == 'true'
+    if: github.event_name != 'workflow_dispatch' && needs.review.outputs.mode == 'auto' && vars.AUTO_MERGE == 'true'
     runs-on: ubuntu-latest
     environment: delivery
     steps:
