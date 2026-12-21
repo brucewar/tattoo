@@ -337,7 +337,7 @@ export async function inferReview(input, prompt, fetcher = fetch) {
       max_tokens: 4096,
     }),
     redirect: 'error',
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(120_000),
   });
   if (!response.ok) throw new Error(`Review model request failed with HTTP ${response.status}`);
   const result = await response.json();
