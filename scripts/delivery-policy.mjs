@@ -32,7 +32,7 @@ export function deliveryPolicy(pr, files) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { repository } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const { PR_NUMBER, HEAD_SHA, BASE_SHA } = process.env;
-  if (!/^\d+$/.test(PR_NUMBER ?? '')) throw new Error('Invalid PR number');
+  if (!/^[1-9]\d{0,9}$/.test(PR_NUMBER ?? '')) throw new Error('Invalid PR number');
   const pr = JSON.parse(
     execFileSync('gh', ['api', `repos/${repository.full_name}/pulls/${PR_NUMBER}`], {
       encoding: 'utf8',
