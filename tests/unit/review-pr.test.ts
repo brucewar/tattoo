@@ -204,7 +204,7 @@ describe('Node 22 OpenAI-compatible PR reviewer', () => {
     expect(request.init.headers.Authorization).toBe('Bearer external-test-key');
     expect(request.init.headers['X-GitHub-Api-Version']).toBeUndefined();
     expect(JSON.parse(request.init.body).model).toBe('custom-model');
-    expect(JSON.parse(request.init.body).max_tokens).toBe(4096);
+    expect(JSON.parse(request.init.body).max_tokens).toBe(16_384);
   });
 
   it('rejects an external provider without a separate API key', () => {
