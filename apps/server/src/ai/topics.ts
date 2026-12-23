@@ -26,6 +26,8 @@ const pages = z
   .strict();
 const retryInput = z.object({ requestKey: z.string().uuid() }).strict();
 type ArticleResult = Extract<AiGenerationResult, { type: 'article' }>;
+const COVER_ONLY = 'COVER_ONLY';
+const WITH_ILLUSTRATIONS = 'WITH_ILLUSTRATIONS';
 
 function generationInputHash(kind: GenerationJob['kind'], prompt: string, sourceText: string) {
   return createHash('sha256')
@@ -67,6 +69,10 @@ export class TopicCreationService {
           select: { state: true },
         })
       : null;
+    const illustrationJobs = await this.database.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+      select: { state: true },
+    });
     const paused = ['FAILED', 'UNCERTAIN'].includes(task.state) && !task.articleId;
     return {
       id: task.id,
@@ -83,7 +89,12 @@ export class TopicCreationService {
       canRetryCover: Boolean(
         result && paused && (!cover || ['FAILED', 'UNCERTAIN'].includes(cover.state)),
       ),
-      canResumeSave: Boolean(result && paused && cover?.state === 'SUCCEEDED'),
+      canResumeSave: Boolean(
+        result &&
+        paused &&
+        cover?.state === 'SUCCEEDED' &&
+        !illustrationJobs.some((job) => ['QUEUED', 'RUNNING', 'UNCERTAIN'].includes(job.state)),
+      ),
       createdAt: task.createdAt.toISOString(),
       updatedAt: task.updatedAt.toISOString(),
       completedAt: task.completedAt?.toISOString() ?? null,
@@ -148,9 +159,16 @@ export class TopicCreationService {
   ) {
     const plan = planTopicIllustrations(article.document);
     if (!plan.length) return 0;
+    const existing = await tx.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+      select: { topicBlockIndex: true },
+    });
+    const existingIndexes = new Set(existing.map((job) => job.topicBlockIndex));
+    const missing = plan.filter(({ index }) => !existingIndexes.has(index));
+    if (!missing.length) return 0;
     const prompt = `为《${article.title}》的正文生成一张横向插图。根据这张插图对应的文章摘录选取一处具体场景、一组器物或一个可视化的关系，用中景细节或特写帮助读者理解这一段。画面适合手机阅读，有清楚的主体，不做标题海报，不画可读文字、标志或水印。`;
     const { count } = await tx.generationJob.createMany({
-      data: plan.map(({ index, sourceText }) => ({
+      data: missing.map(({ index, sourceText }) => ({
         requestKey: randomUUID(),
         topicId: task.id,
         topicBlockIndex: index,
@@ -162,7 +180,7 @@ export class TopicCreationService {
         configVersion: cover.configVersion,
         prompt,
         sourceText,
-        inputHash: generationInputHash('ILLUSTRATION', prompt, sourceText),
+        inputHash: generationInputHash('ILLUSTRATION', `${prompt}\nblock:${index}`, sourceText),
       })),
     });
     return count;
@@ -194,6 +212,7 @@ export class TopicCreationService {
           imageModelId: image.id,
           imageConfigVersion: image.version,
           coverRequestKey: randomUUID(),
+          illustrationPolicy: WITH_ILLUSTRATIONS,
         },
       });
       const job = await this.enqueue(tx, created, 'ARTICLE', randomUUID(), text.id, text.version);
@@ -267,6 +286,7 @@ export class TopicCreationService {
         data: {
           state: 'RUNNING',
           stage: 'COVER',
+          illustrationPolicy: COVER_ONLY,
           error: null,
           completedAt: null,
           coverRequestKey: requestKey,
@@ -295,10 +315,15 @@ export class TopicCreationService {
       coverJob?.state === 'SUCCEEDED' ? (coverJob.result as AiGenerationResult | null) : null;
     if (!article || image?.type !== 'image')
       throw new ConflictException('文章和封面尚未全部成功，不能完成保存');
+    const illustrationStates = await tx.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+      select: { state: true },
+    });
+    if (illustrationStates.some((job) => ['QUEUED', 'RUNNING', 'UNCERTAIN'].includes(job.state)))
+      throw new ConflictException('正文配图结果尚未全部确认，不能完成保存');
     const illustrationJobs = await tx.generationJob.findMany({
       where: { topicId: task.id, kind: 'ILLUSTRATION' },
       orderBy: { topicBlockIndex: 'asc' },
-      select: { state: true, result: true, topicBlockIndex: true },
     });
     const illustrations = new Map<number, DocumentNode>();
     const usedAssetIds = new Set([image.asset.id]);
@@ -364,6 +389,15 @@ export class TopicCreationService {
       if (task.state === 'SUCCEEDED') return task;
       if (!['FAILED', 'UNCERTAIN'].includes(task.state))
         throw new ConflictException('当前任务无需恢复保存');
+      const uncertain = await tx.generationJob.findFirst({
+        where: {
+          topicId: id,
+          kind: 'ILLUSTRATION',
+          state: { in: ['QUEUED', 'RUNNING', 'UNCERTAIN'] },
+        },
+        select: { id: true },
+      });
+      if (uncertain) throw new ConflictException('正文配图结果尚未全部确认，不能恢复保存');
       return this.save(tx, task);
     });
     return this.publicTask(updated);
@@ -416,15 +450,23 @@ export class TopicCreationService {
             return true;
           }
           if (task.stage === 'ILLUSTRATION') {
-            const pending = await tx.generationJob.findFirst({
-              where: {
-                topicId: task.id,
-                kind: 'ILLUSTRATION',
-                state: { in: ['QUEUED', 'RUNNING'] },
-              },
-              select: { id: true },
+            const illustrationJobs = await tx.generationJob.findMany({
+              where: { topicId: task.id, kind: 'ILLUSTRATION' },
+              select: { state: true },
             });
-            if (pending) return false;
+            if (illustrationJobs.some((job) => ['QUEUED', 'RUNNING'].includes(job.state)))
+              return false;
+            if (illustrationJobs.some((job) => job.state === 'UNCERTAIN')) {
+              await tx.topicCreation.update({
+                where: { id: task.id },
+                data: {
+                  state: 'UNCERTAIN',
+                  error: '正文配图结果未确认，请核对模型服务记录后再恢复保存',
+                  completedAt: new Date(),
+                },
+              });
+              return true;
+            }
             await this.save(tx, task, assertActive);
             return true;
           }
@@ -476,6 +518,7 @@ export class TopicCreationService {
             }
           } else if (
             task.stage === 'COVER' &&
+            task.illustrationPolicy === WITH_ILLUSTRATIONS &&
             coverJob &&
             (await this.enqueueIllustrations(tx, task, coverJob, article))
           ) {

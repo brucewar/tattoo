@@ -1110,7 +1110,58 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(savedImage).toBe(jobs.find((job) => job.state === 'SUCCEEDED')!.topicBlockIndex! + 1);
   });
 
-  it('封面失败保留文章，明确重试从图片阶段继续且请求去重', async () => {
+  it('正文配图结果不确定时暂停任务且拒绝恢复保存', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    const row = await database.generationJob.findUniqueOrThrow({
+      where: { id: task.articleJobId! },
+    });
+    await database.generationJob.update({
+      where: { id: row.id },
+      data: {
+        result: {
+          ...(row.result as object),
+          document: {
+            type: 'doc',
+            content: ['甲', '乙', '丙', '丁'].map((text) => ({
+              type: 'paragraph',
+              content: [{ type: 'text', text }],
+            })),
+          },
+        },
+      },
+    });
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const jobs = await database.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+      orderBy: { topicBlockIndex: 'asc' },
+    });
+    expect(jobs).toHaveLength(2);
+    for (let index = 0; index < 4 && (await processNext()); index++);
+    expect(
+      await database.generationJob.findMany({
+        where: { topicId: task.id, kind: 'ILLUSTRATION' },
+        select: { state: true },
+      }),
+    ).toEqual([{ state: 'SUCCEEDED' }, { state: 'SUCCEEDED' }]);
+    await database.generationJob.update({
+      where: { id: jobs[0]!.id },
+      data: { state: 'UNCERTAIN' },
+    });
+    expect(await topics.processNext(async () => undefined)).toBe(true);
+    const paused = await getTopic(task.id);
+    expect(paused.state).toBe('UNCERTAIN');
+    expect(paused.canResumeSave).toBe(false);
+    expect(
+      (await request(`/ai/topics/${task.id}/resume-save`, 'POST', { requestKey: randomUUID() }))
+        .status,
+    ).toBe(409);
+  });
+
+  it('封面失败后重试只生成封面，不追加正文配图', async () => {
     const task = await createTopic('关于专注的文章');
     const before = { ...model.calls };
     model.setNext({ nextImage: 'refused' });
@@ -1132,10 +1183,10 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(retried[0]!.articleJobId).toBe(task.articleJobId);
     const ready = await finishTopic(task.id);
     expect(ready.state).toBe('SUCCEEDED');
-    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 3 });
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 2 });
     expect(
-      await database.generationJob.count({ where: { topicId: task.id, kind: 'ARTICLE' } }),
-    ).toBe(1);
+      await database.generationJob.count({ where: { topicId: task.id, kind: 'ILLUSTRATION' } }),
+    ).toBe(0);
   });
 
   it('阶段间图片配置变更会暂停，明确重试后才用新配置生成封面', async () => {
@@ -1154,7 +1205,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       await request(`/ai/topics/${task.id}/retry-cover`, 'POST', { requestKey: randomUUID() }),
     );
     expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
-    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 2 });
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 1 });
   });
 
   it('重启恢复冻结父任务及待执行封面，不盲目发起收费请求', async () => {
@@ -1176,7 +1227,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       await request(`/ai/topics/${task.id}/retry-cover`, 'POST', { requestKey: randomUUID() }),
     );
     expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
-    expect(model.calls).toEqual({ text: before.text, image: before.image + 2 });
+    expect(model.calls).toEqual({ text: before.text, image: before.image + 1 });
   });
 
   it('两项成功后保存中断，可明确恢复保存并幂等取回稿件，不再调用模型', async () => {

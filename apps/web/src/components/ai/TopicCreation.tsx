@@ -346,7 +346,7 @@ export function TopicCreation({
           {task.canRetryCover && (
             <div className="topic-retry-cover">
               <p className="form-note">
-                已保留生成的文章。重新生成封面后，会继续生成适合正文的配图。
+                已保留生成的文章。重新生成封面后，只会继续生成封面，不会自动生成正文配图。
                 {task.state === 'UNCERTAIN' && '上次调用可能已收费，请先核对模型服务记录。'}
               </p>
               <Button

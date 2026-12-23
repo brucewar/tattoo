@@ -115,6 +115,7 @@ model GenerationJob {
   @@index([modelId, configVersion, kind, createdAt])
   @@index([articleId, createdAt])
   @@index([topicId])
+  @@unique([topicId, kind, topicBlockIndex])
 }
 
 model TopicCreation {
@@ -134,6 +135,7 @@ model TopicCreation {
   jobs               GenerationJob[]
   error              String?
   warning            String?
+  illustrationPolicy String          @default("COVER_ONLY")
   completedAt        DateTime?
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
