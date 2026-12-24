@@ -245,6 +245,8 @@ test('封面失败保留文章，重试封面且断线刷新后取回同一请�
   expect(failed.articleResult?.title).toBe('AI 生成测试文章');
   expect(failed.canRetryCover).toBe(true);
   expect(failed.articleId).toBeNull();
+  const afterFailure = await audit();
+  expect(afterFailure.calls.image).toBe(before.calls.image + 1);
   await dialog.getByText('查看已生成的文章', { exact: true }).click();
   await expect(dialog.getByLabel('生成的文章候选', { exact: true })).toContainText(
     '人工审阅后保存',
@@ -296,7 +298,7 @@ test('封面失败保留文章，重试封面且断线刷新后取回同一请�
   expect(completed.coverJobId).not.toBe(failed.coverJobId);
   const after = await audit();
   expect(after.calls.text).toBe(before.calls.text + 1);
-  expect(after.calls.image).toBe(before.calls.image + 3);
+  expect(after.calls.image).toBe(afterFailure.calls.image + 1);
 });
 
 test.describe('窄屏主题创作与请求恢复', () => {
