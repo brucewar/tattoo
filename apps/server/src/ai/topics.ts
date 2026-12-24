@@ -16,7 +16,7 @@ import {
 import { Database } from '../database';
 import { ContentService } from '../content/service';
 import { inspectDocument } from '../content/document';
-import { planTopicIllustrations } from './topic-illustrations';
+import { COVER_ONLY, WITH_ILLUSTRATIONS, planTopicIllustrations } from './topic-illustrations';
 
 const pages = z
   .object({
@@ -26,8 +26,6 @@ const pages = z
   .strict();
 const retryInput = z.object({ requestKey: z.string().uuid() }).strict();
 type ArticleResult = Extract<AiGenerationResult, { type: 'article' }>;
-const COVER_ONLY = 'COVER_ONLY';
-const WITH_ILLUSTRATIONS = 'WITH_ILLUSTRATIONS';
 
 function generationInputHash(kind: GenerationJob['kind'], prompt: string, sourceText: string) {
   return createHash('sha256')
@@ -69,10 +67,13 @@ export class TopicCreationService {
           select: { state: true },
         })
       : null;
-    const illustrationJobs = await this.database.generationJob.findMany({
-      where: { topicId: task.id, kind: 'ILLUSTRATION' },
-      select: { state: true },
-    });
+    const illustrationJobs =
+      task.illustrationPolicy === WITH_ILLUSTRATIONS
+        ? await this.database.generationJob.findMany({
+            where: { topicId: task.id, kind: 'ILLUSTRATION' },
+            select: { state: true },
+          })
+        : [];
     const paused = ['FAILED', 'UNCERTAIN'].includes(task.state) && !task.articleId;
     return {
       id: task.id,
@@ -315,16 +316,15 @@ export class TopicCreationService {
       coverJob?.state === 'SUCCEEDED' ? (coverJob.result as AiGenerationResult | null) : null;
     if (!article || image?.type !== 'image')
       throw new ConflictException('文章和封面尚未全部成功，不能完成保存');
-    const illustrationStates = await tx.generationJob.findMany({
-      where: { topicId: task.id, kind: 'ILLUSTRATION' },
-      select: { state: true },
-    });
-    if (illustrationStates.some((job) => ['QUEUED', 'RUNNING', 'UNCERTAIN'].includes(job.state)))
+    const illustrationJobs =
+      task.illustrationPolicy === WITH_ILLUSTRATIONS
+        ? await tx.generationJob.findMany({
+            where: { topicId: task.id, kind: 'ILLUSTRATION' },
+            orderBy: { topicBlockIndex: 'asc' },
+          })
+        : [];
+    if (illustrationJobs.some((job) => ['QUEUED', 'RUNNING', 'UNCERTAIN'].includes(job.state)))
       throw new ConflictException('正文配图结果尚未全部确认，不能完成保存');
-    const illustrationJobs = await tx.generationJob.findMany({
-      where: { topicId: task.id, kind: 'ILLUSTRATION' },
-      orderBy: { topicBlockIndex: 'asc' },
-    });
     const illustrations = new Map<number, DocumentNode>();
     const usedAssetIds = new Set([image.asset.id]);
     for (const job of illustrationJobs) {
@@ -389,15 +389,6 @@ export class TopicCreationService {
       if (task.state === 'SUCCEEDED') return task;
       if (!['FAILED', 'UNCERTAIN'].includes(task.state))
         throw new ConflictException('当前任务无需恢复保存');
-      const uncertain = await tx.generationJob.findFirst({
-        where: {
-          topicId: id,
-          kind: 'ILLUSTRATION',
-          state: { in: ['QUEUED', 'RUNNING', 'UNCERTAIN'] },
-        },
-        select: { id: true },
-      });
-      if (uncertain) throw new ConflictException('正文配图结果尚未全部确认，不能恢复保存');
       return this.save(tx, task);
     });
     return this.publicTask(updated);
@@ -449,7 +440,7 @@ export class TopicCreationService {
             await assertActive();
             return true;
           }
-          if (task.stage === 'ILLUSTRATION') {
+          if (task.stage === 'ILLUSTRATION' && task.illustrationPolicy === WITH_ILLUSTRATIONS) {
             const illustrationJobs = await tx.generationJob.findMany({
               where: { topicId: task.id, kind: 'ILLUSTRATION' },
               select: { state: true },

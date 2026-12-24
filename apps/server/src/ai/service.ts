@@ -23,6 +23,7 @@ import {
 } from '@tattoo/contracts';
 import { Database } from '../database';
 import type { Config } from '../config';
+import { COVER_ONLY } from './topic-illustrations';
 import { SpeechProvider } from './speech-provider';
 import { ArkVideoProvider } from './video-provider';
 import { SecretBox } from '../security';
@@ -460,6 +461,23 @@ export class AiService {
         include: { modelConfig: true },
       });
       if (!job || job.state !== 'QUEUED') return null;
+      if (job.kind === 'ILLUSTRATION' && job.topicId) {
+        const topic = await tx.topicCreation.findUniqueOrThrow({
+          where: { id: job.topicId },
+          select: { illustrationPolicy: true },
+        });
+        if (topic.illustrationPolicy === COVER_ONLY) {
+          await tx.generationJob.updateMany({
+            where: { id: job.id, state: 'QUEUED' },
+            data: {
+              state: 'FAILED',
+              error: '仅生成封面，已跳过遗留正文配图',
+              completedAt: new Date(),
+            },
+          });
+          return { invalidated: true as const };
+        }
+      }
       if (job.modelConfig.version !== job.configVersion) {
         await tx.generationJob.update({
           where: { id: job.id },

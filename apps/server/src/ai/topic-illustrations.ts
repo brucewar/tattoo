@@ -1,5 +1,8 @@
 import type { DocumentNode } from '@tattoo/contracts';
 
+export const COVER_ONLY = 'COVER_ONLY';
+export const WITH_ILLUSTRATIONS = 'WITH_ILLUSTRATIONS';
+
 function blockText(node: DocumentNode): string {
   if (node.type === 'hardBreak') return '\n';
   const separator = ['paragraph', 'heading', 'codeBlock'].includes(node.type) ? '' : '\n';

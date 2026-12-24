@@ -115,6 +115,7 @@ model GenerationJob {
   @@index([modelId, configVersion, kind, createdAt])
   @@index([articleId, createdAt])
   @@index([topicId])
+  // The partial unique index for topic covers is maintained in the SQL migration.
   @@unique([topicId, kind, topicBlockIndex])
 }
 

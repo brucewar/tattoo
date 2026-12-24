@@ -1161,6 +1161,76 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     ).toBe(409);
   });
 
+  async function coverInput(id: string) {
+    return database.generationJob.findUniqueOrThrow({
+      where: { id },
+      select: {
+        topicId: true,
+        topicBlockIndex: true,
+        capability: true,
+        modelId: true,
+        model: true,
+        protocol: true,
+        configVersion: true,
+        inputHash: true,
+        prompt: true,
+      },
+    });
+  }
+
+  it('同一主题的封面即使区块索引为空也只能有一个待执行任务', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const queued = await getTopic(task.id);
+    const cover = await coverInput(queued.coverJobId!);
+    expect(cover.topicBlockIndex).toBeNull();
+    await expect(
+      database.generationJob.create({
+        data: { ...cover, kind: 'COVER', requestKey: randomUUID() },
+      }),
+    ).rejects.toMatchObject({ code: 'P2002' });
+    expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+  });
+
+  it.each(['自动保存', '恢复保存'])('仅重试封面时遗留配图不触发调用也不阻塞%s', async (mode) => {
+    const task = await createTopic();
+    model.setNext({ nextImage: 'refused' });
+    const failed = await finishTopic(task.id);
+    const cover = await coverInput(failed.coverJobId!);
+    const before = { ...model.calls };
+    await database.generationJob.createMany({
+      data: (['QUEUED', 'UNCERTAIN', 'RUNNING'] as const).map((state, topicBlockIndex) => ({
+        ...cover,
+        requestKey: randomUUID(),
+        kind: 'ILLUSTRATION' as const,
+        topicBlockIndex,
+        state,
+      })),
+    });
+    const retried = await data<TopicCreationTask>(
+      await request(`/ai/topics/${task.id}/retry-cover`, 'POST', { requestKey: randomUUID() }),
+    );
+    await processNext();
+    await processNext();
+    expect((await getJob(retried.coverJobId!)).state).toBe('SUCCEEDED');
+    expect(model.calls).toEqual({ text: before.text, image: before.image + 1 });
+    if (mode === '恢复保存') {
+      await topics.recover();
+      expect((await getTopic(task.id)).canResumeSave).toBe(true);
+      await data<TopicCreationTask>(
+        await request(`/ai/topics/${task.id}/resume-save`, 'POST', { requestKey: randomUUID() }),
+      );
+    } else {
+      await topics.processNext(async () => undefined);
+    }
+    const ready = await getTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    expect(ready.warning).toBeNull();
+    expect(model.calls).toEqual({ text: before.text, image: before.image + 1 });
+  });
+
   it('封面失败后重试只生成封面，不追加正文配图', async () => {
     const task = await createTopic('关于专注的文章');
     const before = { ...model.calls };
