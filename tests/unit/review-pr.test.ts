@@ -268,6 +268,29 @@ describe('Node 22 OpenAI-compatible PR reviewer', () => {
     expect(hasBlockingFindings(result.review)).toBe(true);
   });
 
+  it('blocks when a malformed first-pass blocker is omitted by the corrected review', async () => {
+    const result = await runReview({
+      env: baseEnv,
+      fetcher: pullFetcher(),
+      summaryPath: '',
+      infer: async (_, __, ___, retry) =>
+        JSON.stringify({
+          summary: 'Review summary',
+          findings: retry
+            ? []
+            : [{ severity: 'P1', title: 'Regression', body: 'Issue', file: 'unknown.js' }],
+        }),
+    });
+
+    expect(result.review.findings).toEqual([
+      expect.objectContaining({
+        severity: 'P1',
+        title: 'First-pass blocking finding failed validation',
+      }),
+    ]);
+    expect(hasBlockingFindings(result.review)).toBe(true);
+  });
+
   it('fails closed on model/network errors and renders an escaped Actions summary', async () => {
     const env = { ...baseEnv, GITHUB_STEP_SUMMARY: '' };
     await expect(

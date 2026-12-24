@@ -438,6 +438,11 @@ function recoverBlockingFindings(content, filenames) {
       findings.push(parseFinding(finding, fileSet));
     } catch (error) {
       if (!(error instanceof ReviewValidationError)) throw error;
+      findings.push({
+        severity: finding.severity,
+        title: 'First-pass blocking finding failed validation',
+        body: 'The model reported a blocking finding that could not be validated. Manually review this change before merging.',
+      });
     }
   }
   return findings;
