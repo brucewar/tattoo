@@ -216,22 +216,22 @@ describe('Node 22 OpenAI-compatible PR reviewer', () => {
   it.each([
     { reason: 'unknown changed file', file: 'outside-the-chunk.js', body: 'Describe the issue' },
     { reason: 'finding is too large', file: 'src/app.js', body: '界'.repeat(201) },
-  ])('requests a corrected review for $reason', async ({ reason, file, body }) => {
-    const calls: { prompt: string; error?: string }[] = [];
+  ])('requests a corrected review for $reason', async ({ file, body }) => {
+    const calls: { prompt: string; retry?: boolean }[] = [];
     const result = await runReview({
       env: baseEnv,
       fetcher: pullFetcher(),
       summaryPath: '',
-      infer: async (_, prompt, __, error) => {
-        calls.push({ prompt, error });
+      infer: async (_, prompt, __, retry) => {
+        calls.push({ prompt, retry });
         return JSON.stringify({
           summary: 'Review summary',
           findings: [
             {
               severity: 'P1',
               title: 'Regression',
-              body: error ? 'Describe the issue' : body,
-              file: error ? 'src/app.js' : file,
+              body: retry ? 'Describe the issue' : body,
+              file: retry ? 'src/app.js' : file,
             },
           ],
         });
@@ -240,7 +240,7 @@ describe('Node 22 OpenAI-compatible PR reviewer', () => {
 
     expect(calls).toHaveLength(2);
     expect(calls[0].prompt).toContain('UTF-8 bytes');
-    expect(calls[1]).toEqual({ prompt: calls[0].prompt, error: expect.stringContaining(reason) });
+    expect(calls[1]).toEqual({ prompt: calls[0].prompt, retry: true });
     expect(hasBlockingFindings(result.review)).toBe(true);
   });
 
