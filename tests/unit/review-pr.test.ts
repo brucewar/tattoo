@@ -244,6 +244,30 @@ describe('Node 22 OpenAI-compatible PR reviewer', () => {
     expect(hasBlockingFindings(result.review)).toBe(true);
   });
 
+  it('preserves valid first-pass blockers when a corrected review omits them', async () => {
+    const blocker = {
+      severity: 'P1',
+      title: 'Regression',
+      body: 'The request is committed twice.',
+      file: 'src/app.js',
+    };
+    const result = await runReview({
+      env: baseEnv,
+      fetcher: pullFetcher(),
+      summaryPath: '',
+      infer: async (_, __, ___, retry) =>
+        JSON.stringify({
+          summary: 'Review summary',
+          findings: retry
+            ? []
+            : [blocker, { ...blocker, severity: 'P2', file: 'outside-the-chunk.js' }],
+        }),
+    });
+
+    expect(result.review.findings).toEqual([blocker]);
+    expect(hasBlockingFindings(result.review)).toBe(true);
+  });
+
   it('fails closed on model/network errors and renders an escaped Actions summary', async () => {
     const env = { ...baseEnv, GITHUB_STEP_SUMMARY: '' };
     await expect(

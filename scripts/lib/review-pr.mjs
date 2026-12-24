@@ -370,6 +370,36 @@ function parseJsonText(content) {
   }
 }
 
+function parseFinding(finding, fileSet) {
+  if (
+    !finding ||
+    typeof finding !== 'object' ||
+    !SEVERITIES.has(finding.severity) ||
+    typeof finding.title !== 'string' ||
+    typeof finding.body !== 'string'
+  )
+    throw new ReviewValidationError('Model finding does not match the required schema');
+  if (bytes(finding.title) > 160 || bytes(finding.body) > 600)
+    throw new ReviewValidationError('Model finding is too large');
+  if (
+    finding.file !== undefined &&
+    (typeof finding.file !== 'string' || !fileSet.has(finding.file))
+  )
+    throw new ReviewValidationError('Model finding cites an unknown changed file');
+  if (
+    finding.line !== undefined &&
+    (!Number.isInteger(finding.line) || finding.line < 1 || finding.line > 1_000_000)
+  )
+    throw new ReviewValidationError('Model finding cites an invalid line');
+  return {
+    severity: finding.severity,
+    title: redactSecrets(finding.title.replace(CONTROL, '')),
+    body: redactSecrets(finding.body.replace(CONTROL, '')),
+    ...(finding.file === undefined ? {} : { file: finding.file }),
+    ...(finding.line === undefined ? {} : { line: finding.line }),
+  };
+}
+
 export function parseReview(content, knownFiles) {
   if (typeof content !== 'string' || bytes(content) > MAX_MODEL_OUTPUT_BYTES)
     throw new ReviewValidationError('Model review is too large');
@@ -385,36 +415,32 @@ export function parseReview(content, knownFiles) {
   if (bytes(value.summary) > 500 || value.findings.length > 10)
     throw new ReviewValidationError('Model review exceeds output limits');
   const fileSet = new Set(knownFiles);
-  const findings = value.findings.map((finding) => {
-    if (
-      !finding ||
-      typeof finding !== 'object' ||
-      !SEVERITIES.has(finding.severity) ||
-      typeof finding.title !== 'string' ||
-      typeof finding.body !== 'string'
-    )
-      throw new ReviewValidationError('Model finding does not match the required schema');
-    if (bytes(finding.title) > 160 || bytes(finding.body) > 600)
-      throw new ReviewValidationError('Model finding is too large');
-    if (
-      finding.file !== undefined &&
-      (typeof finding.file !== 'string' || !fileSet.has(finding.file))
-    )
-      throw new ReviewValidationError('Model finding cites an unknown changed file');
-    if (
-      finding.line !== undefined &&
-      (!Number.isInteger(finding.line) || finding.line < 1 || finding.line > 1_000_000)
-    )
-      throw new ReviewValidationError('Model finding cites an invalid line');
-    return {
-      severity: finding.severity,
-      title: redactSecrets(finding.title.replace(CONTROL, '')),
-      body: redactSecrets(finding.body.replace(CONTROL, '')),
-      ...(finding.file === undefined ? {} : { file: finding.file }),
-      ...(finding.line === undefined ? {} : { line: finding.line }),
-    };
-  });
+  const findings = value.findings.map((finding) => parseFinding(finding, fileSet));
   return { summary: redactSecrets(value.summary.replace(CONTROL, '')), findings };
+}
+
+function recoverBlockingFindings(content, filenames) {
+  if (typeof content !== 'string' || bytes(content) > MAX_MODEL_OUTPUT_BYTES) return [];
+  let value;
+  try {
+    value = parseJsonText(content);
+  } catch (error) {
+    if (!(error instanceof ReviewValidationError)) throw error;
+    return [];
+  }
+  if (!Array.isArray(value?.findings)) return [];
+
+  const fileSet = new Set(filenames);
+  const findings = [];
+  for (const finding of value.findings) {
+    if (finding?.severity !== 'P0' && finding?.severity !== 'P1') continue;
+    try {
+      findings.push(parseFinding(finding, fileSet));
+    } catch (error) {
+      if (!(error instanceof ReviewValidationError)) throw error;
+    }
+  }
+  return findings;
 }
 
 function safeSummaryText(value, max = 4_000) {
@@ -480,8 +506,10 @@ export async function runReview({
       reviews.push(parseReview(raw, filenames));
     } catch (error) {
       if (!(error instanceof ReviewValidationError)) throw error;
+      const blocking = recoverBlockingFindings(raw, filenames);
       const corrected = await infer(input, prompt, fetcher, true);
-      reviews.push(parseReview(corrected, filenames));
+      const review = parseReview(corrected, filenames);
+      reviews.push({ ...review, findings: [...blocking, ...review.findings] });
     }
   }
   const review = mergeReviews(reviews);
