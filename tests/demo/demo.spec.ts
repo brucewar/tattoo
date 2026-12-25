@@ -65,7 +65,7 @@ test('topic creation, local image persistence and reset work offline', async ({ 
   await page.goto('./');
   await page.getByRole('button', { name: '主题创作', exact: true }).click();
   await page.getByPlaceholder('例如：普通人如何把 AI 变成自己的学习助手').fill('周末的写作计划');
-  await page.getByRole('button', { name: '生成文章和封面', exact: true }).click();
+  await page.getByRole('button', { name: '生成图文', exact: true }).click();
   await page.getByRole('button', { name: '打开成稿编辑', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '标题', exact: true })).toHaveValue(
     '周末的写作计划（演示示例）',

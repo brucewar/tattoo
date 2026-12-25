@@ -99,6 +99,8 @@ model GenerationJob {
   sourceReferences Json          @default("[]")
   topicId        String?         @db.Uuid
   topic          TopicCreation?  @relation(fields: [topicId], references: [id], onDelete: Restrict)
+  topicBlockIndex Int?
+  supersededCover Boolean @default(false)
   articleId      String?         @db.Uuid
   state          GenerationState @default(QUEUED)
   result         Json?
@@ -114,6 +116,8 @@ model GenerationJob {
   @@index([modelId, configVersion, kind, createdAt])
   @@index([articleId, createdAt])
   @@index([topicId])
+  // The partial unique index for topic covers is maintained in the SQL migration.
+  @@unique([topicId, kind, topicBlockIndex])
 }
 
 model TopicCreation {
@@ -132,6 +136,8 @@ model TopicCreation {
   articleId          String?         @db.Uuid
   jobs               GenerationJob[]
   error              String?
+  warning            String?
+  illustrationPolicy String          @default("COVER_ONLY")
   completedAt        DateTime?
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt

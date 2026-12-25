@@ -368,6 +368,102 @@ describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(list.image?.model).toBe('test-image-model');
   });
 
+  it.each(['QUEUED', 'SUCCEEDED', 'FAILED', 'UNCERTAIN'])(
+    '旧库重复封面升级后保留任务与调用记录，按父任务指定的 %s 封面决定能否重试',
+    async (currentState) => {
+      const legacy = `tattoo_cover_upgrade_${randomUUID().replaceAll('-', '')}`;
+      const migrations = resolve('apps/server/prisma/migrations');
+      const upgrade = '20261224160000_topic_cover_deduplication';
+      const modelId = randomUUID();
+      const topicId = randomUUID();
+      const currentId = randomUUID();
+      const currentKey = randomUUID();
+      await connection.query(`CREATE SCHEMA "${legacy}"`);
+      try {
+        await connection.query(`SET search_path TO "${legacy}"`);
+        const dirs = (await readdir(migrations, { withFileTypes: true }))
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+          .sort();
+        for (const dir of dirs.filter((name) => name < '20261217100000_topic_illustrations')) {
+          await connection.query(await readFile(join(migrations, dir, 'migration.sql'), 'utf8'));
+        }
+        await connection.query(
+          `INSERT INTO "AiModel" ("id","capability","baseUrl","model","apiKeyEncrypted","updatedAt")
+         VALUES ($1,'image',$2,'legacy','fixture',NOW())`,
+          [modelId, modelBaseUrl],
+        );
+        await connection.query(
+          `INSERT INTO "TopicCreation" ("id","requestKey","topic","textModelId","textConfigVersion",
+          "imageModelId","imageConfigVersion","coverJobId","coverRequestKey","updatedAt")
+         VALUES ($1,$2,'legacy', $3,1,$3,1,$4,$5,NOW())`,
+          [topicId, randomUUID(), modelId, currentId, currentKey],
+        );
+        const insertCover = (state: string, id = randomUUID(), key = randomUUID()) =>
+          connection.query(
+            `INSERT INTO "GenerationJob" ("id","requestKey","topicId","kind","capability","modelId","model",
+           "configVersion","inputHash","prompt","state","executionId","result","error","updatedAt")
+           VALUES ($1,$2,$3,'COVER','image',$4,'legacy',1,'hash','legacy cover',$5,$6,$7,$8,NOW())`,
+            [
+              id,
+              key,
+              topicId,
+              modelId,
+              state,
+              randomUUID(),
+              JSON.stringify({ reference: key }),
+              state === 'FAILED' ? 'refused' : null,
+            ],
+          );
+        await insertCover(currentState, currentId, currentKey);
+        for (const state of [
+          'SUCCEEDED',
+          'SUCCEEDED',
+          'QUEUED',
+          'RUNNING',
+          'FAILED',
+          'UNCERTAIN',
+        ]) {
+          await insertCover(state);
+        }
+        const snapshot = async () =>
+          (
+            await connection.query(
+              `SELECT to_jsonb(j) - 'supersededCover' - 'topicBlockIndex' AS job
+        FROM "GenerationJob" j ORDER BY id`,
+            )
+          ).rows;
+        const before = await snapshot();
+        expect(before).toHaveLength(7);
+        for (const dir of dirs.filter(
+          (name) => name >= '20261217100000_topic_illustrations' && name <= upgrade,
+        )) {
+          await connection.query(await readFile(join(migrations, dir, 'migration.sql'), 'utf8'));
+        }
+        expect(await snapshot()).toEqual(before);
+        expect(
+          (await connection.query('SELECT "coverJobId","coverRequestKey" FROM "TopicCreation"'))
+            .rows,
+        ).toEqual([{ coverJobId: currentId, coverRequestKey: currentKey }]);
+        const active = await connection.query(
+          `SELECT id FROM "GenerationJob" WHERE NOT "supersededCover" AND "state" IN ('QUEUED','RUNNING','SUCCEEDED')`,
+        );
+        const canRetry = ['FAILED', 'UNCERTAIN'].includes(currentState);
+        expect(active.rows).toEqual(canRetry ? [] : [{ id: currentId }]);
+        if (canRetry) expect((await insertCover('QUEUED')).rowCount).toBe(1);
+        await expect(insertCover('QUEUED')).rejects.toMatchObject({
+          code: '23505',
+          constraint: 'GenerationJob_topic_cover_key',
+        });
+      } finally {
+        await connection.query('ROLLBACK');
+        await connection.query(`SET search_path TO "${schema}"`);
+        await connection.query(`DROP SCHEMA "${legacy}" CASCADE`);
+      }
+    },
+    30000,
+  );
+
   it('升级旧数据库保留密钥与任务，回填协议并为历史任务初始化空资料快照', async () => {
     const migrationSchema = `tattoo_ai_migration_${randomUUID().replaceAll('-', '')}`;
     const migrations = resolve('apps/server/prisma/migrations');
@@ -1007,7 +1103,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       (await request('/ai/topics', 'POST', { requestKey: randomUUID(), topic: '   ' })).status,
     ).toBe(400);
   });
-  it('一个主题依次生成文章和关联封面，原子保存新稿并进入修订与微信预览', async () => {
+  it('一个主题生成文章、封面及正文配图，原子保存新稿并进入微信预览', async () => {
     const before = { ...model.calls };
     const beforeArticles = await database.article.count();
     const beforeDeliveries = await database.delivery.count();
@@ -1026,14 +1122,27 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(ready.state).toBe('SUCCEEDED');
     expect(ready.stage).toBe('DONE');
     expect(ready.articleId).toBeTruthy();
-    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 1 });
-    const coverPrompt = model.requests.filter((item) => item.capability === 'image').at(-1)!.prompt;
+    expect(ready.warning).toBeNull();
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 2 });
+    const [cover, illustration] = model.requests
+      .filter((item) => item.capability === 'image')
+      .slice(-2);
+    const coverPrompt = cover!.prompt;
     expect(coverPrompt).toContain(task.topic);
     expect(coverPrompt).toContain('AI 生成测试文章');
     expect(coverPrompt).toContain('从灵感到文章');
+    expect(illustration!.prompt).toContain('这是一篇由隔离模型接口返回的测试文章');
+    expect(illustration!.prompt).not.toContain('人工审阅后保存');
     const article = await data<Article>(await request('/articles/' + ready.articleId));
     expect(article.title).toBe('AI 生成测试文章');
     expect(article.coverId).toBeTruthy();
+    expect(article.document.content?.map((block) => block.type)).toEqual([
+      'heading',
+      'paragraph',
+      'image',
+      'paragraph',
+    ]);
+    expect(article.document.content?.[2]?.attrs?.assetId).not.toBe(article.coverId);
     expect(article.version).toBe(1);
     expect(await database.article.count()).toBe(beforeArticles + 1);
     expect(await database.revision.count({ where: { articleId: article.id } })).toBe(1);
@@ -1041,6 +1150,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       await request(`/articles/${article.id}/preview`, 'POST', { revisionId: article.revisionId }),
     );
     expect(preview.html).toContain('从灵感到文章');
+    expect(preview.html).toContain('alt="正文配图"');
     expect(preview.warnings).not.toContain('尚未设置封面；投递前需要补齐');
     expect(await database.delivery.count()).toBe(beforeDeliveries);
     await topics.processNext(async () => undefined);
@@ -1051,7 +1161,309 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     );
   });
 
-  it('封面失败保留文章，明确重试只重新生成封面且请求去重', async () => {
+  it('配图分散在不同段落，一张失败时仍保存成功的配图和稿件', async () => {
+    const task = await createTopic();
+    const before = { ...model.calls };
+    await topics.processNext(async () => undefined);
+    await processNext();
+    const row = await database.generationJob.findUniqueOrThrow({
+      where: { id: task.articleJobId! },
+    });
+    await database.generationJob.update({
+      where: { id: row.id },
+      data: {
+        result: {
+          ...(row.result as object),
+          document: {
+            type: 'doc',
+            content: ['开篇场景', '第一部分', '第二部分', '收束全文'].map((text) => ({
+              type: 'paragraph',
+              content: [{ type: 'text', text }],
+            })),
+          },
+        },
+      },
+    });
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    expect((await getTopic(task.id)).stage).toBe('ILLUSTRATION');
+    model.setNext({ nextImage: 'refused' });
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    expect(ready.warning).toContain('1/2 张');
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 3 });
+    const jobs = await database.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+      orderBy: { topicBlockIndex: 'asc' },
+    });
+    expect(jobs.map((job) => [job.topicBlockIndex, job.sourceText])).toEqual([
+      [0, '开篇场景'],
+      [2, '第二部分'],
+    ]);
+    const article = await data<Article>(await request('/articles/' + ready.articleId));
+    const savedImage = article.document.content?.findIndex((block) => block.type === 'image');
+    expect(savedImage).toBe(jobs.find((job) => job.state === 'SUCCEEDED')!.topicBlockIndex! + 1);
+  });
+
+  async function revisitCoverWithIllustration() {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const jobs = await database.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+    });
+    expect(jobs).toHaveLength(1);
+    // Replay the cover transition with an already persisted illustration.
+    await database.topicCreation.update({ where: { id: task.id }, data: { stage: 'COVER' } });
+    return { task, job: jobs[0]! };
+  }
+
+  it('重复扫描封面阶段复用排队中的配图，拒绝重复创建成功的封面', async () => {
+    const { task, job } = await revisitCoverWithIllustration();
+    const before = { ...model.calls };
+    const cover = await coverInput((await getTopic(task.id)).coverJobId!);
+    await expect(
+      database.generationJob.create({
+        data: { ...cover, kind: 'COVER', requestKey: randomUUID() },
+      }),
+    ).rejects.toMatchObject({ code: 'P2002' });
+    await topics.processNext(async () => undefined);
+    expect(await getTopic(task.id)).toMatchObject({ stage: 'ILLUSTRATION', state: 'RUNNING' });
+    expect((await getJob(job.id)).state).toBe('QUEUED');
+    expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+    expect(model.calls).toEqual({ ...before, image: before.image + 1 });
+  });
+
+  it('重复扫描封面阶段会等待已在执行的配图，完成后只保存一次', async () => {
+    const { task, job } = await revisitCoverWithIllustration();
+    const before = { ...model.calls };
+    const articles = await database.article.count();
+    model.setNext({ nextImage: 'hold' });
+    const running = processNext();
+    try {
+      await expect.poll(() => model.calls.image).toBe(before.image + 1);
+      expect((await getJob(job.id)).state).toBe('RUNNING');
+      await topics.processNext(async () => undefined);
+      expect(await getTopic(task.id)).toMatchObject({
+        state: 'RUNNING',
+        stage: 'ILLUSTRATION',
+        articleId: null,
+        error: null,
+      });
+      expect(await topics.processNext(async () => undefined)).toBe(false);
+      expect(await database.article.count()).toBe(articles);
+    } finally {
+      model.releaseAll();
+      await running;
+    }
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    expect(await database.article.count()).toBe(articles + 1);
+    expect(model.calls).toEqual({ ...before, image: before.image + 1 });
+  }, 25000);
+
+  it.each([
+    ['refused', 'FAILED', 'SUCCEEDED'],
+    ['disconnect', 'UNCERTAIN', 'UNCERTAIN'],
+  ] as const)('重复扫描不重新提交已有的 %s 配图', async (mode, jobState, taskState) => {
+    const { task, job } = await revisitCoverWithIllustration();
+    model.setNext({ nextImage: mode });
+    await processNext();
+    expect((await getJob(job.id)).state).toBe(jobState);
+    const before = { ...model.calls };
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe(taskState);
+    expect(ready.canResumeSave).toBe(false);
+    expect(
+      await database.generationJob.count({ where: { topicId: task.id, kind: 'ILLUSTRATION' } }),
+    ).toBe(1);
+    expect(model.calls).toEqual(before);
+  });
+
+  it('正文配图结果不确定时暂停任务且拒绝恢复保存', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    const row = await database.generationJob.findUniqueOrThrow({
+      where: { id: task.articleJobId! },
+    });
+    await database.generationJob.update({
+      where: { id: row.id },
+      data: {
+        result: {
+          ...(row.result as object),
+          document: {
+            type: 'doc',
+            content: ['甲', '乙', '丙', '丁'].map((text) => ({
+              type: 'paragraph',
+              content: [{ type: 'text', text }],
+            })),
+          },
+        },
+      },
+    });
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const jobs = await database.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+      orderBy: { topicBlockIndex: 'asc' },
+    });
+    expect(jobs).toHaveLength(2);
+    for (let index = 0; index < 4 && (await processNext()); index++);
+    expect(
+      await database.generationJob.findMany({
+        where: { topicId: task.id, kind: 'ILLUSTRATION' },
+        select: { state: true },
+      }),
+    ).toEqual([{ state: 'SUCCEEDED' }, { state: 'SUCCEEDED' }]);
+    await database.generationJob.update({
+      where: { id: jobs[0]!.id },
+      data: { state: 'UNCERTAIN' },
+    });
+    expect(await topics.processNext(async () => undefined)).toBe(true);
+    const paused = await getTopic(task.id);
+    expect(paused.state).toBe('UNCERTAIN');
+    expect(paused.canResumeSave).toBe(false);
+    expect(
+      (await request(`/ai/topics/${task.id}/resume-save`, 'POST', { requestKey: randomUUID() }))
+        .status,
+    ).toBe(409);
+  });
+
+  async function coverInput(id: string) {
+    return database.generationJob.findUniqueOrThrow({
+      where: { id },
+      select: {
+        topicId: true,
+        topicBlockIndex: true,
+        capability: true,
+        modelId: true,
+        model: true,
+        protocol: true,
+        configVersion: true,
+        inputHash: true,
+        prompt: true,
+      },
+    });
+  }
+
+  it('同一主题的封面即使区块索引为空也只能有一个待执行任务', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const queued = await getTopic(task.id);
+    const cover = await coverInput(queued.coverJobId!);
+    expect(cover.topicBlockIndex).toBeNull();
+    await expect(
+      database.generationJob.create({
+        data: { ...cover, kind: 'COVER', requestKey: randomUUID() },
+      }),
+    ).rejects.toMatchObject({ code: 'P2002' });
+    expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+  });
+
+  it('空区块索引的重复封面命中 GenerationJob_topic_cover_key 部分唯一索引', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const queued = await getTopic(task.id);
+    const cover = await coverInput(queued.coverJobId!);
+    expect(cover).toMatchObject({ topicId: task.id, topicBlockIndex: null });
+    const insertAttempt = (state: string) =>
+      connection.query(
+        `INSERT INTO "GenerationJob"
+          ("id", "requestKey", "kind", "capability", "modelId", "model", "configVersion",
+           "inputHash", "prompt", "topicId", "topicBlockIndex", "state", "updatedAt")
+        SELECT $1, $2, "kind", "capability", "modelId", "model", "configVersion",
+               "inputHash", "prompt", "topicId", NULL, $3, NOW()
+        FROM "GenerationJob" WHERE "id" = $4`,
+        [randomUUID(), randomUUID(), state, queued.coverJobId],
+      );
+    for (const state of ['FAILED', 'UNCERTAIN']) {
+      expect((await insertAttempt(state)).rowCount).toBe(1);
+    }
+    for (const state of ['QUEUED', 'RUNNING', 'SUCCEEDED']) {
+      await expect(insertAttempt(state)).rejects.toMatchObject({
+        code: '23505',
+        constraint: 'GenerationJob_topic_cover_key',
+        table: 'GenerationJob',
+      });
+    }
+    expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+  });
+
+  it('历史封面任务保留执行状态，Worker 不领回旧任务也不重发图片请求', async () => {
+    const task = await createTopic();
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    const cover = await coverInput(ready.coverJobId!);
+    const before = { ...model.calls };
+    const history = (['QUEUED', 'RUNNING'] as const).map((state) => ({
+      ...cover,
+      kind: 'COVER' as const,
+      requestKey: randomUUID(),
+      executionId: randomUUID(),
+      supersededCover: true,
+      state,
+    }));
+    await database.generationJob.createMany({ data: history });
+    await ai.recover();
+    expect(await processNext()).toBe(false);
+    for (const job of history) {
+      const record = await database.generationJob.findUniqueOrThrow({
+        where: { requestKey: job.requestKey },
+      });
+      expect(record).toMatchObject(job);
+      expect((await getJob(record.id)).state).toBe(job.state);
+    }
+    expect(model.calls).toEqual(before);
+  });
+
+  it.each(['自动保存', '恢复保存'])('仅重试封面时遗留配图不触发调用也不阻塞%s', async (mode) => {
+    const task = await createTopic();
+    model.setNext({ nextImage: 'refused' });
+    const failed = await finishTopic(task.id);
+    const cover = await coverInput(failed.coverJobId!);
+    const before = { ...model.calls };
+    await database.generationJob.createMany({
+      data: (['QUEUED', 'UNCERTAIN', 'RUNNING'] as const).map((state, topicBlockIndex) => ({
+        ...cover,
+        requestKey: randomUUID(),
+        kind: 'ILLUSTRATION' as const,
+        topicBlockIndex,
+        state,
+      })),
+    });
+    const retried = await data<TopicCreationTask>(
+      await request(`/ai/topics/${task.id}/retry-cover`, 'POST', { requestKey: randomUUID() }),
+    );
+    await processNext();
+    await processNext();
+    expect((await getJob(retried.coverJobId!)).state).toBe('SUCCEEDED');
+    expect(model.calls).toEqual({ text: before.text, image: before.image + 1 });
+    if (mode === '恢复保存') {
+      await topics.recover();
+      expect((await getTopic(task.id)).canResumeSave).toBe(true);
+      await data<TopicCreationTask>(
+        await request(`/ai/topics/${task.id}/resume-save`, 'POST', { requestKey: randomUUID() }),
+      );
+    } else {
+      await topics.processNext(async () => undefined);
+    }
+    const ready = await getTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    expect(ready.warning).toBeNull();
+    expect(model.calls).toEqual({ text: before.text, image: before.image + 1 });
+  });
+
+  it('封面失败后重试只生成封面，不追加正文配图', async () => {
     const task = await createTopic('关于专注的文章');
     const before = { ...model.calls };
     model.setNext({ nextImage: 'refused' });
@@ -1075,8 +1487,8 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(ready.state).toBe('SUCCEEDED');
     expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 2 });
     expect(
-      await database.generationJob.count({ where: { topicId: task.id, kind: 'ARTICLE' } }),
-    ).toBe(1);
+      await database.generationJob.count({ where: { topicId: task.id, kind: 'ILLUSTRATION' } }),
+    ).toBe(0);
   });
 
   it('阶段间图片配置变更会暂停，明确重试后才用新配置生成封面', async () => {
@@ -1184,6 +1596,8 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
 
   it('最终保存期间失去Worker执行权回滚新稿和完成状态，恢复保存也不重复收费', async () => {
     const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
     await topics.processNext(async () => undefined);
     await processNext();
     await topics.processNext(async () => undefined);
