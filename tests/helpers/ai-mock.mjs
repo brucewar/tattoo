@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import sharp from 'sharp';
 
 const modes = [
   'success',
@@ -203,6 +204,18 @@ export function createAiMock(png) {
         );
       }
     } else {
+      const image = input.prompt?.includes('的正文生成一张横向插图')
+        ? await sharp({
+            create: {
+              width: 160,
+              height: 100,
+              channels: 3,
+              background: `#${createHash('sha256').update(input.prompt).digest('hex').slice(0, 6)}`,
+            },
+          })
+            .png()
+            .toBuffer()
+        : png;
       outgoing.end(
         JSON.stringify({
           data: [
@@ -212,7 +225,7 @@ export function createAiMock(png) {
                   b64_json:
                     mode === 'invalid-image'
                       ? Buffer.from('not an image').toString('base64')
-                      : png.toString('base64'),
+                      : image.toString('base64'),
                 },
           ],
         }),
