@@ -1272,6 +1272,37 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
   });
 
+  it('空区块索引的重复封面命中 GenerationJob_topic_cover_key 部分唯一索引', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const queued = await getTopic(task.id);
+    const cover = await coverInput(queued.coverJobId!);
+    expect(cover).toMatchObject({ topicId: task.id, topicBlockIndex: null });
+    const insertAttempt = (state: string) =>
+      connection.query(
+        `INSERT INTO "GenerationJob"
+          ("id", "requestKey", "kind", "capability", "modelId", "model", "configVersion",
+           "inputHash", "prompt", "topicId", "topicBlockIndex", "state", "updatedAt")
+        SELECT $1, $2, "kind", "capability", "modelId", "model", "configVersion",
+               "inputHash", "prompt", "topicId", NULL, $3, NOW()
+        FROM "GenerationJob" WHERE "id" = $4`,
+        [randomUUID(), randomUUID(), state, queued.coverJobId],
+      );
+    for (const state of ['FAILED', 'UNCERTAIN']) {
+      expect((await insertAttempt(state)).rowCount).toBe(1);
+    }
+    for (const state of ['QUEUED', 'RUNNING', 'SUCCEEDED']) {
+      await expect(insertAttempt(state)).rejects.toMatchObject({
+        code: '23505',
+        constraint: 'GenerationJob_topic_cover_key',
+        table: 'GenerationJob',
+      });
+    }
+    expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+  });
+
   it.each(['自动保存', '恢复保存'])('仅重试封面时遗留配图不触发调用也不阻塞%s', async (mode) => {
     const task = await createTopic();
     model.setNext({ nextImage: 'refused' });
