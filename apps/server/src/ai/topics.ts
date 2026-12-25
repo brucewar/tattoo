@@ -152,23 +152,23 @@ export class TopicCreationService {
     });
   }
 
-  private async enqueueIllustrations(
+  private async ensureIllustrations(
     tx: Prisma.TransactionClient,
     task: TopicCreation,
     cover: GenerationJob,
     article: ArticleResult,
   ) {
     const plan = planTopicIllustrations(article.document);
-    if (!plan.length) return 0;
     const existing = await tx.generationJob.findMany({
       where: { topicId: task.id, kind: 'ILLUSTRATION' },
       select: { topicBlockIndex: true },
     });
     const existingIndexes = new Set(existing.map((job) => job.topicBlockIndex));
     const missing = plan.filter(({ index }) => !existingIndexes.has(index));
-    if (!missing.length) return 0;
+    // A replay can have pending jobs even when there is nothing left to enqueue.
+    if (!missing.length) return existing.length > 0;
     const prompt = `为《${article.title}》的正文生成一张横向插图。根据这张插图对应的文章摘录选取一处具体场景、一组器物或一个可视化的关系，用中景细节或特写帮助读者理解这一段。画面适合手机阅读，有清楚的主体，不做标题海报，不画可读文字、标志或水印。`;
-    const { count } = await tx.generationJob.createMany({
+    await tx.generationJob.createMany({
       data: missing.map(({ index, sourceText }) => ({
         requestKey: randomUUID(),
         topicId: task.id,
@@ -184,7 +184,7 @@ export class TopicCreationService {
         inputHash: generationInputHash('ILLUSTRATION', `${prompt}\nblock:${index}`, sourceText),
       })),
     });
-    return count;
+    return true;
   }
 
   async create(value: unknown): Promise<TopicCreationTask> {
@@ -511,7 +511,7 @@ export class TopicCreationService {
             task.stage === 'COVER' &&
             task.illustrationPolicy === WITH_ILLUSTRATIONS &&
             coverJob &&
-            (await this.enqueueIllustrations(tx, task, coverJob, article))
+            (await this.ensureIllustrations(tx, task, coverJob, article))
           ) {
             await tx.topicCreation.update({
               where: { id: task.id },

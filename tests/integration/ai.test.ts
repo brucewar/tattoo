@@ -1110,6 +1110,84 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(savedImage).toBe(jobs.find((job) => job.state === 'SUCCEEDED')!.topicBlockIndex! + 1);
   });
 
+  async function revisitCoverWithIllustration() {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    const jobs = await database.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+    });
+    expect(jobs).toHaveLength(1);
+    // Replay the cover transition with an already persisted illustration.
+    await database.topicCreation.update({ where: { id: task.id }, data: { stage: 'COVER' } });
+    return { task, job: jobs[0]! };
+  }
+
+  it('重复扫描封面阶段复用排队中的配图，拒绝重复创建成功的封面', async () => {
+    const { task, job } = await revisitCoverWithIllustration();
+    const before = { ...model.calls };
+    const cover = await coverInput((await getTopic(task.id)).coverJobId!);
+    await expect(
+      database.generationJob.create({
+        data: { ...cover, kind: 'COVER', requestKey: randomUUID() },
+      }),
+    ).rejects.toMatchObject({ code: 'P2002' });
+    await topics.processNext(async () => undefined);
+    expect(await getTopic(task.id)).toMatchObject({ stage: 'ILLUSTRATION', state: 'RUNNING' });
+    expect((await getJob(job.id)).state).toBe('QUEUED');
+    expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+    expect(model.calls).toEqual({ ...before, image: before.image + 1 });
+  });
+
+  it('重复扫描封面阶段会等待已在执行的配图，完成后只保存一次', async () => {
+    const { task, job } = await revisitCoverWithIllustration();
+    const before = { ...model.calls };
+    const articles = await database.article.count();
+    model.setNext({ nextImage: 'hold' });
+    const running = processNext();
+    try {
+      await expect.poll(() => model.calls.image).toBe(before.image + 1);
+      expect((await getJob(job.id)).state).toBe('RUNNING');
+      await topics.processNext(async () => undefined);
+      expect(await getTopic(task.id)).toMatchObject({
+        state: 'RUNNING',
+        stage: 'ILLUSTRATION',
+        articleId: null,
+        error: null,
+      });
+      expect(await topics.processNext(async () => undefined)).toBe(false);
+      expect(await database.article.count()).toBe(articles);
+    } finally {
+      model.releaseAll();
+      await running;
+    }
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    expect(await database.article.count()).toBe(articles + 1);
+    expect(model.calls).toEqual({ ...before, image: before.image + 1 });
+  }, 25000);
+
+  it.each([
+    ['refused', 'FAILED', 'SUCCEEDED'],
+    ['disconnect', 'UNCERTAIN', 'UNCERTAIN'],
+  ] as const)('重复扫描不重新提交已有的 %s 配图', async (mode, jobState, taskState) => {
+    const { task, job } = await revisitCoverWithIllustration();
+    model.setNext({ nextImage: mode });
+    await processNext();
+    expect((await getJob(job.id)).state).toBe(jobState);
+    const before = { ...model.calls };
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe(taskState);
+    expect(ready.canResumeSave).toBe(false);
+    expect(
+      await database.generationJob.count({ where: { topicId: task.id, kind: 'ILLUSTRATION' } }),
+    ).toBe(1);
+    expect(model.calls).toEqual(before);
+  });
+
   it('正文配图结果不确定时暂停任务且拒绝恢复保存', async () => {
     const task = await createTopic();
     await topics.processNext(async () => undefined);
