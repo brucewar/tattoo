@@ -361,7 +361,7 @@ export class TopicCreationService {
     });
     await assertActive?.();
     await tx.generationJob.updateMany({
-      where: { topicId: task.id },
+      where: { topicId: task.id, supersededCover: false },
       data: { articleId: saved.id },
     });
     const updated = await tx.topicCreation.update({
@@ -404,7 +404,11 @@ export class TopicCreationService {
       const ids = active.map((task) => task.id);
       const error = '上次主题创作已中断，未自动继续收费调用；文章候选已保留，请核对后明确重新生成';
       await tx.generationJob.updateMany({
-        where: { topicId: { in: ids }, state: { in: ['QUEUED', 'RUNNING'] } },
+        where: {
+          topicId: { in: ids },
+          state: { in: ['QUEUED', 'RUNNING'] },
+          supersededCover: false,
+        },
         data: {
           state: 'UNCERTAIN',
           error,

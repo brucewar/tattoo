@@ -138,7 +138,7 @@ export class AiService {
       if (
         existing &&
         (await tx.generationJob.findFirst({
-          where: { modelId: existing.id, state: 'RUNNING' },
+          where: { modelId: existing.id, state: 'RUNNING', supersededCover: false },
           select: { id: true },
         }))
       )
@@ -435,7 +435,7 @@ export class AiService {
 
   async recover() {
     return this.database.generationJob.updateMany({
-      where: { state: 'RUNNING' },
+      where: { state: 'RUNNING', supersededCover: false },
       data: {
         state: 'UNCERTAIN',
         error: '上次模型执行已中断，未自动重发；请核对服务记录后手动重新生成',
@@ -449,7 +449,7 @@ export class AiService {
   async processNext(assertActive: () => Promise<void>): Promise<boolean> {
     await assertActive();
     const candidate = await this.database.generationJob.findFirst({
-      where: { state: 'QUEUED' },
+      where: { state: 'QUEUED', supersededCover: false },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     if (!candidate) return false;
@@ -460,7 +460,7 @@ export class AiService {
         where: { id: candidate.id },
         include: { modelConfig: true },
       });
-      if (!job || job.state !== 'QUEUED') return null;
+      if (!job || job.supersededCover || job.state !== 'QUEUED') return null;
       if (job.kind === 'ILLUSTRATION' && job.topicId) {
         const topic = await tx.topicCreation.findUniqueOrThrow({
           where: { id: job.topicId },
@@ -490,7 +490,7 @@ export class AiService {
         return { invalidated: true as const };
       }
       const changed = await tx.generationJob.updateMany({
-        where: { id: job.id, state: 'QUEUED' },
+        where: { id: job.id, state: 'QUEUED', supersededCover: false },
         data: { state: 'RUNNING', executionId, heartbeatAt: new Date(), startedAt: new Date() },
       });
       return changed.count ? { invalidated: false as const, job, model: job.modelConfig } : null;

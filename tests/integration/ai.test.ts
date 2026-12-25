@@ -368,6 +368,102 @@ describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(list.image?.model).toBe('test-image-model');
   });
 
+  it.each(['QUEUED', 'SUCCEEDED', 'FAILED', 'UNCERTAIN'])(
+    '旧库重复封面升级后保留任务与调用记录，按父任务指定的 %s 封面决定能否重试',
+    async (currentState) => {
+      const legacy = `tattoo_cover_upgrade_${randomUUID().replaceAll('-', '')}`;
+      const migrations = resolve('apps/server/prisma/migrations');
+      const upgrade = '20261224160000_topic_cover_deduplication';
+      const modelId = randomUUID();
+      const topicId = randomUUID();
+      const currentId = randomUUID();
+      const currentKey = randomUUID();
+      await connection.query(`CREATE SCHEMA "${legacy}"`);
+      try {
+        await connection.query(`SET search_path TO "${legacy}"`);
+        const dirs = (await readdir(migrations, { withFileTypes: true }))
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+          .sort();
+        for (const dir of dirs.filter((name) => name < '20261217100000_topic_illustrations')) {
+          await connection.query(await readFile(join(migrations, dir, 'migration.sql'), 'utf8'));
+        }
+        await connection.query(
+          `INSERT INTO "AiModel" ("id","capability","baseUrl","model","apiKeyEncrypted","updatedAt")
+         VALUES ($1,'image',$2,'legacy','fixture',NOW())`,
+          [modelId, modelBaseUrl],
+        );
+        await connection.query(
+          `INSERT INTO "TopicCreation" ("id","requestKey","topic","textModelId","textConfigVersion",
+          "imageModelId","imageConfigVersion","coverJobId","coverRequestKey","updatedAt")
+         VALUES ($1,$2,'legacy', $3,1,$3,1,$4,$5,NOW())`,
+          [topicId, randomUUID(), modelId, currentId, currentKey],
+        );
+        const insertCover = (state: string, id = randomUUID(), key = randomUUID()) =>
+          connection.query(
+            `INSERT INTO "GenerationJob" ("id","requestKey","topicId","kind","capability","modelId","model",
+           "configVersion","inputHash","prompt","state","executionId","result","error","updatedAt")
+           VALUES ($1,$2,$3,'COVER','image',$4,'legacy',1,'hash','legacy cover',$5,$6,$7,$8,NOW())`,
+            [
+              id,
+              key,
+              topicId,
+              modelId,
+              state,
+              randomUUID(),
+              JSON.stringify({ reference: key }),
+              state === 'FAILED' ? 'refused' : null,
+            ],
+          );
+        await insertCover(currentState, currentId, currentKey);
+        for (const state of [
+          'SUCCEEDED',
+          'SUCCEEDED',
+          'QUEUED',
+          'RUNNING',
+          'FAILED',
+          'UNCERTAIN',
+        ]) {
+          await insertCover(state);
+        }
+        const snapshot = async () =>
+          (
+            await connection.query(
+              `SELECT to_jsonb(j) - 'supersededCover' - 'topicBlockIndex' AS job
+        FROM "GenerationJob" j ORDER BY id`,
+            )
+          ).rows;
+        const before = await snapshot();
+        expect(before).toHaveLength(7);
+        for (const dir of dirs.filter(
+          (name) => name >= '20261217100000_topic_illustrations' && name <= upgrade,
+        )) {
+          await connection.query(await readFile(join(migrations, dir, 'migration.sql'), 'utf8'));
+        }
+        expect(await snapshot()).toEqual(before);
+        expect(
+          (await connection.query('SELECT "coverJobId","coverRequestKey" FROM "TopicCreation"'))
+            .rows,
+        ).toEqual([{ coverJobId: currentId, coverRequestKey: currentKey }]);
+        const active = await connection.query(
+          `SELECT id FROM "GenerationJob" WHERE NOT "supersededCover" AND "state" IN ('QUEUED','RUNNING','SUCCEEDED')`,
+        );
+        const canRetry = ['FAILED', 'UNCERTAIN'].includes(currentState);
+        expect(active.rows).toEqual(canRetry ? [] : [{ id: currentId }]);
+        if (canRetry) expect((await insertCover('QUEUED')).rowCount).toBe(1);
+        await expect(insertCover('QUEUED')).rejects.toMatchObject({
+          code: '23505',
+          constraint: 'GenerationJob_topic_cover_key',
+        });
+      } finally {
+        await connection.query('ROLLBACK');
+        await connection.query(`SET search_path TO "${schema}"`);
+        await connection.query(`DROP SCHEMA "${legacy}" CASCADE`);
+      }
+    },
+    30000,
+  );
+
   it('升级旧数据库保留密钥与任务，回填协议并为历史任务初始化空资料快照', async () => {
     const migrationSchema = `tattoo_ai_migration_${randomUUID().replaceAll('-', '')}`;
     const migrations = resolve('apps/server/prisma/migrations');
@@ -1301,6 +1397,33 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       });
     }
     expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+  });
+
+  it('历史封面任务保留执行状态，Worker 不领回旧任务也不重发图片请求', async () => {
+    const task = await createTopic();
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    const cover = await coverInput(ready.coverJobId!);
+    const before = { ...model.calls };
+    const history = (['QUEUED', 'RUNNING'] as const).map((state) => ({
+      ...cover,
+      kind: 'COVER' as const,
+      requestKey: randomUUID(),
+      executionId: randomUUID(),
+      supersededCover: true,
+      state,
+    }));
+    await database.generationJob.createMany({ data: history });
+    await ai.recover();
+    expect(await processNext()).toBe(false);
+    for (const job of history) {
+      const record = await database.generationJob.findUniqueOrThrow({
+        where: { requestKey: job.requestKey },
+      });
+      expect(record).toMatchObject(job);
+      expect((await getJob(record.id)).state).toBe(job.state);
+    }
+    expect(model.calls).toEqual(before);
   });
 
   it.each(['自动保存', '恢复保存'])('仅重试封面时遗留配图不触发调用也不阻塞%s', async (mode) => {

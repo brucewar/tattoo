@@ -100,6 +100,7 @@ model GenerationJob {
   topicId        String?         @db.Uuid
   topic          TopicCreation?  @relation(fields: [topicId], references: [id], onDelete: Restrict)
   topicBlockIndex Int?
+  supersededCover Boolean @default(false)
   articleId      String?         @db.Uuid
   state          GenerationState @default(QUEUED)
   result         Json?
