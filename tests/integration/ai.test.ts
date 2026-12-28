@@ -368,12 +368,12 @@ describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(list.image?.model).toBe('test-image-model');
   });
 
-  it.each(['QUEUED', 'SUCCEEDED', 'FAILED', 'UNCERTAIN'])(
+  it.each(['QUEUED', 'SUCCEEDED', 'FAILED', 'UNCERTAIN', 'FAILED_WITH_IMAGE'])(
     '旧库重复封面升级后保留任务与调用记录，按父任务指定的 %s 封面决定能否重试',
     async (currentState) => {
       const legacy = `tattoo_cover_upgrade_${randomUUID().replaceAll('-', '')}`;
       const migrations = resolve('apps/server/prisma/migrations');
-      const upgrade = '20261224160000_topic_cover_deduplication';
+      const upgrade = '20261225120000_reuse_legacy_cover';
       const modelId = randomUUID();
       const topicId = randomUUID();
       const currentId = randomUUID();
@@ -415,7 +415,24 @@ describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', (
               state === 'FAILED' ? 'refused' : null,
             ],
           );
-        await insertCover(currentState, currentId, currentKey);
+        const reusable = currentState === 'FAILED_WITH_IMAGE';
+        await insertCover(reusable ? 'FAILED' : currentState, currentId, currentKey);
+        const previousId = randomUUID();
+        const previousKey = randomUUID();
+        if (reusable) {
+          const assetId = randomUUID();
+          await connection.query(
+            `INSERT INTO "Asset" ("id","name","mime","size","width","height","sha256","path")
+             VALUES ($1,'cover.png','image/png',42,1200,630,'fixture','legacy/cover.png')`,
+            [assetId],
+          );
+          await insertCover('SUCCEEDED', previousId, previousKey);
+          await connection.query('UPDATE "GenerationJob" SET "result"=$1 WHERE id=$2', [
+            JSON.stringify({ type: 'image', asset: { id: assetId } }),
+            previousId,
+          ]);
+          await connection.query(`UPDATE "TopicCreation" SET "state"='FAILED', "stage"='COVER'`);
+        }
         for (const state of [
           'SUCCEEDED',
           'SUCCEEDED',
@@ -434,7 +451,7 @@ describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', (
             )
           ).rows;
         const before = await snapshot();
-        expect(before).toHaveLength(7);
+        expect(before).toHaveLength(reusable ? 8 : 7);
         for (const dir of dirs.filter(
           (name) => name >= '20261217100000_topic_illustrations' && name <= upgrade,
         )) {
@@ -444,12 +461,17 @@ describe('AI 配置与生成 / 真实 API、PostgreSQL 和隔离模型接口', (
         expect(
           (await connection.query('SELECT "coverJobId","coverRequestKey" FROM "TopicCreation"'))
             .rows,
-        ).toEqual([{ coverJobId: currentId, coverRequestKey: currentKey }]);
+        ).toEqual([
+          {
+            coverJobId: reusable ? previousId : currentId,
+            coverRequestKey: reusable ? previousKey : currentKey,
+          },
+        ]);
         const active = await connection.query(
           `SELECT id FROM "GenerationJob" WHERE NOT "supersededCover" AND "state" IN ('QUEUED','RUNNING','SUCCEEDED')`,
         );
         const canRetry = ['FAILED', 'UNCERTAIN'].includes(currentState);
-        expect(active.rows).toEqual(canRetry ? [] : [{ id: currentId }]);
+        expect(active.rows).toEqual(canRetry ? [] : [{ id: reusable ? previousId : currentId }]);
         if (canRetry) expect((await insertCover('QUEUED')).rowCount).toBe(1);
         await expect(insertCover('QUEUED')).rejects.toMatchObject({
           code: '23505',
@@ -1205,6 +1227,117 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     const savedImage = article.document.content?.findIndex((block) => block.type === 'image');
     expect(savedImage).toBe(jobs.find((job) => job.state === 'SUCCEEDED')!.topicBlockIndex! + 1);
   });
+
+  it('两个独立连接并发推进同一封面时只提交一组正文配图', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    const before = { ...model.calls };
+    const other = new PrismaClient({ datasources: { db: { url: scopedUrl.toString() } } });
+    try {
+      const worker = new TopicCreationService(
+        other as Database,
+        new ContentService(other as Database),
+      );
+      const advance = (service: TopicCreationService) => service.processNext(async () => undefined);
+      await connection.query('BEGIN');
+      await connection.query('SELECT id FROM "TopicCreation" WHERE id=$1 FOR UPDATE', [task.id]);
+      const scans = Promise.all([advance(topics), advance(worker)]);
+      try {
+        await expect
+          .poll(
+            async () => {
+              await connection.query('SELECT pg_stat_clear_snapshot()');
+              return (
+                await connection.query(
+                  `SELECT COUNT(*)::int AS waiting FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'
+             AND query LIKE '%"TopicCreation"%FOR UPDATE%' AND pid <> pg_backend_pid()`,
+                )
+              ).rows[0].waiting;
+            },
+            { timeout: 3000 },
+          )
+          .toBeGreaterThanOrEqual(2);
+      } finally {
+        await connection.query('COMMIT');
+        await scans;
+      }
+      expect(await getTopic(task.id)).toMatchObject({
+        state: 'RUNNING',
+        stage: 'ILLUSTRATION',
+        error: null,
+      });
+      expect(
+        await database.generationJob.count({ where: { topicId: task.id, kind: 'ILLUSTRATION' } }),
+      ).toBe(1);
+      expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
+      expect(model.calls).toEqual({ ...before, image: before.image + 1 });
+    } finally {
+      await connection.query('ROLLBACK');
+      await other.$disconnect();
+    }
+  }, 25000);
+
+  it('失败封面升级时只复用同输入且素材仍存在的成功封面，恢复保存不重复调用', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    const current = await getTopic(task.id);
+    const cover = await coverInput(current.coverJobId!);
+    const calls = { ...model.calls };
+    await database.generationJob.update({
+      where: { id: current.coverJobId! },
+      data: { supersededCover: true },
+    });
+    const failed = await database.generationJob.create({
+      data: {
+        ...cover,
+        kind: 'COVER',
+        state: 'FAILED',
+        requestKey: randomUUID(),
+        error: 'refused',
+      },
+    });
+    await database.topicCreation.update({
+      where: { id: task.id },
+      data: {
+        state: 'FAILED',
+        stage: 'COVER',
+        coverJobId: failed.id,
+        coverRequestKey: failed.requestKey,
+      },
+    });
+    const upgrade = await readFile(
+      resolve('apps/server/prisma/migrations/20261225120000_reuse_legacy_cover/migration.sql'),
+      'utf8',
+    );
+    await database.generationJob.update({
+      where: { id: failed.id },
+      data: { inputHash: 'different' },
+    });
+    await connection.query(upgrade);
+    expect((await getTopic(task.id)).coverJobId).toBe(failed.id);
+    await database.generationJob.update({
+      where: { id: failed.id },
+      data: { inputHash: cover.inputHash },
+    });
+    await connection.query(upgrade);
+    expect(await getTopic(task.id)).toMatchObject({
+      coverJobId: current.coverJobId,
+      canResumeSave: true,
+      canRetryCover: false,
+    });
+    expect((await topics.resumeSave(task.id, { requestKey: randomUUID() })).state).toBe(
+      'SUCCEEDED',
+    );
+    expect((await getJob(failed.id)).state).toBe('FAILED');
+    expect(model.calls).toEqual(calls);
+  }, 25000);
 
   async function revisitCoverWithIllustration() {
     const task = await createTopic();
