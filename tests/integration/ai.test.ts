@@ -1339,6 +1339,42 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(model.calls).toEqual(calls);
   }, 25000);
 
+  it('正文无配图位置时封面完成后直接保存，不调用额外图片模型', async () => {
+    const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
+    const row = await database.generationJob.findUniqueOrThrow({
+      where: { id: task.articleJobId! },
+    });
+    await database.generationJob.update({
+      where: { id: row.id },
+      data: {
+        result: {
+          ...(row.result as object),
+          document: {
+            type: 'doc',
+            content: [
+              { type: 'paragraph', content: [{ type: 'text', text: '单段正文没有配图位置' }] },
+            ],
+          },
+        },
+      },
+    });
+    const before = { ...model.calls };
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    expect(await getTopic(task.id)).toMatchObject({
+      state: 'SUCCEEDED',
+      stage: 'DONE',
+      warning: null,
+    });
+    expect(
+      await database.generationJob.count({ where: { topicId: task.id, kind: 'ILLUSTRATION' } }),
+    ).toBe(0);
+    expect(model.calls).toEqual({ ...before, image: before.image + 1 });
+  });
+
   async function revisitCoverWithIllustration() {
     const task = await createTopic();
     await topics.processNext(async () => undefined);
@@ -1557,6 +1593,50 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       expect((await getJob(record.id)).state).toBe(job.state);
     }
     expect(model.calls).toEqual(before);
+  });
+
+  it.each(['自动保存', '恢复保存'])('封面重试后%s复用原正文配图，不再请求配图', async (mode) => {
+    const task = await createTopic();
+    model.setNext({ nextImage: 'refused' });
+    const failed = await finishTopic(task.id);
+    expect(failed.stage).toBe('COVER');
+    const cover = await coverInput(failed.coverJobId!);
+    const illustration = await database.generationJob.create({
+      data: {
+        ...cover,
+        requestKey: randomUUID(),
+        kind: 'ILLUSTRATION',
+        topicBlockIndex: 1,
+        prompt: '为文章的正文生成一张横向插图',
+      },
+    });
+    await processNext();
+    const original = await getJob(illustration.id);
+    if (original.result?.type !== 'image') throw new Error('缺少已生成的正文配图');
+    const before = { ...model.calls };
+    const retried = await data<TopicCreationTask>(
+      await request(`/ai/topics/${task.id}/retry-cover`, 'POST', { requestKey: randomUUID() }),
+    );
+    await processNext();
+    const replacement = await getJob(retried.coverJobId!);
+    if (replacement.result?.type !== 'image') throw new Error('新封面未成功');
+    expect(replacement.result.asset.id).not.toBe(original.result.asset.id);
+    if (mode === '恢复保存') {
+      await topics.recover();
+      expect((await getTopic(task.id)).canResumeSave).toBe(true);
+      await topics.resumeSave(task.id, { requestKey: randomUUID() });
+    } else {
+      await topics.processNext(async () => undefined);
+    }
+    const ready = await getTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    const article = await data<Article>(await request('/articles/' + ready.articleId));
+    expect(article.coverId).toBe(replacement.result.asset.id);
+    expect(article.document.content?.[2]).toMatchObject({
+      type: 'image',
+      attrs: { assetId: original.result.asset.id },
+    });
+    expect(model.calls).toEqual({ ...before, image: before.image + 1 });
   });
 
   it.each(['自动保存', '恢复保存'])('仅重试封面时遗留配图不触发调用也不阻塞%s', async (mode) => {

@@ -316,13 +316,16 @@ export class TopicCreationService {
       coverJob?.state === 'SUCCEEDED' ? (coverJob.result as AiGenerationResult | null) : null;
     if (!article || image?.type !== 'image')
       throw new ConflictException('文章和封面尚未全部成功，不能完成保存');
-    const illustrationJobs =
-      task.illustrationPolicy === WITH_ILLUSTRATIONS
-        ? await tx.generationJob.findMany({
-            where: { topicId: task.id, kind: 'ILLUSTRATION' },
-            orderBy: { topicBlockIndex: 'asc' },
-          })
-        : [];
+    // A cover retry must not enqueue or wait for illustrations, but already paid
+    // results still belong to this article.
+    const illustrationJobs = await tx.generationJob.findMany({
+      where: {
+        topicId: task.id,
+        kind: 'ILLUSTRATION',
+        ...(task.illustrationPolicy === WITH_ILLUSTRATIONS ? {} : { state: 'SUCCEEDED' as const }),
+      },
+      orderBy: { topicBlockIndex: 'asc' },
+    });
     if (illustrationJobs.some((job) => ['QUEUED', 'RUNNING', 'UNCERTAIN'].includes(job.state)))
       throw new ConflictException('正文配图结果尚未全部确认，不能完成保存');
     const illustrations = new Map<number, DocumentNode>();
