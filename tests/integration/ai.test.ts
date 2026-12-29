@@ -1745,6 +1745,28 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(model.calls).toEqual({ text: before.text, image: before.image + 1 });
   });
 
+  it('主题成稿后用新请求键重试封面返回 409，保留原封面且不新增调用', async () => {
+    const task = await createTopic();
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    expect(ready.canRetryCover).toBe(false);
+    const before = { ...model.calls };
+    const response = await request('/ai/topics/' + task.id + '/retry-cover', 'POST', {
+      requestKey: randomUUID(),
+    });
+    expect(response.status).toBe(409);
+    expect(await getTopic(task.id)).toMatchObject({
+      state: 'SUCCEEDED',
+      articleId: ready.articleId,
+      coverJobId: ready.coverJobId,
+    });
+    expect(await database.generationJob.count({ where: { topicId: task.id, kind: 'COVER' } })).toBe(
+      1,
+    );
+    expect(await processNext()).toBe(false);
+    expect(model.calls).toEqual(before);
+  });
+
   it('两项成功后保存中断，可明确恢复保存并幂等取回稿件，不再调用模型', async () => {
     const task = await createTopic();
     await topics.processNext(async () => undefined);
