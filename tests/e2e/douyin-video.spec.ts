@@ -129,13 +129,44 @@ test('用保存的文章生成分镜，修改后预览并下载同一份有声�
     await expect(secondAudio).toHaveAttribute('src', unchanged);
     await first.getByRole('button', { name: '保存并生成此镜配音', exact: true }).click();
     await expect(firstAudio).toBeVisible({ timeout: 45000 });
-    expect(await firstAudio.getAttribute('src')).not.toBe(original);
+    const changed = (await firstAudio.getAttribute('src'))!;
+    expect(changed).toBeTruthy();
+    expect(changed).not.toBe(original);
     await expect(secondAudio).toHaveAttribute('src', unchanged);
 
-    const changed = await firstAudio.getAttribute('src');
-    await first.getByRole('button', { name: '重配此镜', exact: true }).click();
-    await expect(firstAudio).toBeVisible({ timeout: 45000 });
-    expect(await firstAudio.getAttribute('src')).not.toBe(changed);
+    // Keep the old preview visible while the regeneration request is in flight.
+    const endpoint = '**/scenes/0/narration';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      endpoint,
+      async (route) => {
+        await gate;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      const [pending] = await Promise.all([
+        page.waitForRequest(endpoint),
+        first.getByRole('button', { name: '重配此镜', exact: true }).click(),
+      ]);
+      expect(pending.postDataJSON()).toMatchObject({ regenerate: true });
+      await expect(firstAudio).toBeVisible();
+      await expect(firstAudio).toHaveAttribute('src', changed);
+    } finally {
+      release();
+    }
+    await expect(firstAudio).not.toHaveAttribute('src', changed, { timeout: 45000 });
+    await expect(firstAudio).toHaveAttribute('src', /\S+/, { timeout: 45000 });
+    await expect(firstAudio).toBeVisible();
+    const regenerated = (await firstAudio.getAttribute('src'))!;
+    expect(regenerated).not.toBe(changed);
+    const regeneratedWav = await page.request.get(regenerated);
+    expect(regeneratedWav.ok()).toBe(true);
+    expect((await regeneratedWav.body()).toString('ascii', 0, 4)).toBe('RIFF');
     await expect(secondAudio).toHaveAttribute('src', unchanged);
     expect((await (await page.request.get(unchanged)).body()).equals(unchangedWav)).toBe(true);
   }
