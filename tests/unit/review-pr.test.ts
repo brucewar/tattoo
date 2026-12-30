@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_MODEL,
   DEFAULT_REVIEW_BASE_URL,
@@ -205,6 +205,27 @@ describe('Node 22 OpenAI-compatible PR reviewer', () => {
     expect(request.init.headers['X-GitHub-Api-Version']).toBeUndefined();
     expect(JSON.parse(request.init.body).model).toBe('custom-model');
     expect(JSON.parse(request.init.body).max_tokens).toBe(16_384);
+  });
+
+  it.each([
+    ['glm-5.4', 300_000],
+    ['qwen4-max', 120_000],
+  ] as const)('bounds initial and corrected %s requests', async (model, timeout) => {
+    const input = reviewInput({ ...baseEnv, REVIEW_MODEL: model });
+    const deadline = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      for (const retry of [false, true]) {
+        await inferReview(
+          input,
+          'prompt',
+          async () => response({ choices: [{ message: { content: 'ok' } }] }),
+          retry,
+        );
+      }
+      expect(deadline.mock.calls).toEqual([[timeout], [timeout]]);
+    } finally {
+      deadline.mockRestore();
+    }
   });
 
   it('rejects an external provider without a separate API key', () => {
