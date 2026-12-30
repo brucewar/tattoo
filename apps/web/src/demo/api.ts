@@ -415,6 +415,7 @@ export function createDemoApi(storage: StorageAccess) {
           document: article.document,
         },
         error: null,
+        warning: null,
         canRetryCover: false,
         canResumeSave: false,
         createdAt: article.updatedAt,

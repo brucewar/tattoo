@@ -99,6 +99,7 @@ model GenerationJob {
   sourceReferences Json          @default("[]")
   topicId        String?         @db.Uuid
   topic          TopicCreation?  @relation(fields: [topicId], references: [id], onDelete: Restrict)
+  topicBlockIndex Int?
   articleId      String?         @db.Uuid
   state          GenerationState @default(QUEUED)
   result         Json?
@@ -132,6 +133,7 @@ model TopicCreation {
   articleId          String?         @db.Uuid
   jobs               GenerationJob[]
   error              String?
+  warning            String?
   completedAt        DateTime?
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt

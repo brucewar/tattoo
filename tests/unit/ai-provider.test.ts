@@ -650,6 +650,9 @@ describe('AI 文章摘要的微信长度约束', () => {
     );
     expect(instructions).toMatch(/建议[^。；\n]{0,20}100[^。；\n]{0,8}(?:以内|内)/);
     expect(instructions).toContain('含标点');
+    expect(instructions).toContain('400–700 字');
+    expect(instructions).toContain('一个具体场景');
+    expect(instructions).toContain('用户明确指定');
   });
 
   it.each([
@@ -746,6 +749,43 @@ describe('模型文字与配置输入', () => {
         },
       ],
     });
+  });
+  it('把贴在段落旁的标题、重点、引用和列表转成可编辑的文章节点', () => {
+    const body = [
+      '先看**关键做法**。',
+      '## 从一次小尝试开始',
+      '> 把任务缩小。',
+      '> 先做五分钟。',
+      '- 准备材料',
+      '- 留出时间',
+      '',
+      '2. 记录结果',
+      '3. 第二天再试',
+      '',
+      '到这里就可以收尾了。',
+    ].join('\n');
+    const { document } = parseGeneratedArticle(JSON.stringify({ title: '标题', digest: '', body }));
+    expect(document.content?.map((node) => node.type)).toEqual([
+      'paragraph',
+      'heading',
+      'blockquote',
+      'bulletList',
+      'orderedList',
+      'paragraph',
+    ]);
+    expect(document.content?.[0]?.content?.[1]).toEqual({
+      type: 'text',
+      text: '关键做法',
+      marks: [{ type: 'bold' }],
+    });
+    expect(document.content?.[2]?.content?.[0]?.content?.map((node) => node.type)).toEqual([
+      'text',
+      'hardBreak',
+      'text',
+    ]);
+    expect(document.content?.[3]?.content).toHaveLength(2);
+    expect(document.content?.[4]).toMatchObject({ attrs: { start: 2 } });
+    expect(document.content?.[4]?.content).toHaveLength(2);
   });
   it('业务生成需要要求，改写还需要原文，验证任务可以使用固定提示', () => {
     expect(aiGenerationInput.safeParse({ requestKey: randomUUID(), kind: 'ARTICLE' }).success).toBe(

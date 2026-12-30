@@ -1007,7 +1007,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       (await request('/ai/topics', 'POST', { requestKey: randomUUID(), topic: '   ' })).status,
     ).toBe(400);
   });
-  it('一个主题依次生成文章和关联封面，原子保存新稿并进入修订与微信预览', async () => {
+  it('一个主题生成文章、封面及正文配图，原子保存新稿并进入微信预览', async () => {
     const before = { ...model.calls };
     const beforeArticles = await database.article.count();
     const beforeDeliveries = await database.delivery.count();
@@ -1026,14 +1026,27 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(ready.state).toBe('SUCCEEDED');
     expect(ready.stage).toBe('DONE');
     expect(ready.articleId).toBeTruthy();
-    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 1 });
-    const coverPrompt = model.requests.filter((item) => item.capability === 'image').at(-1)!.prompt;
+    expect(ready.warning).toBeNull();
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 2 });
+    const [cover, illustration] = model.requests
+      .filter((item) => item.capability === 'image')
+      .slice(-2);
+    const coverPrompt = cover!.prompt;
     expect(coverPrompt).toContain(task.topic);
     expect(coverPrompt).toContain('AI 生成测试文章');
     expect(coverPrompt).toContain('从灵感到文章');
+    expect(illustration!.prompt).toContain('这是一篇由隔离模型接口返回的测试文章');
+    expect(illustration!.prompt).not.toContain('人工审阅后保存');
     const article = await data<Article>(await request('/articles/' + ready.articleId));
     expect(article.title).toBe('AI 生成测试文章');
     expect(article.coverId).toBeTruthy();
+    expect(article.document.content?.map((block) => block.type)).toEqual([
+      'heading',
+      'paragraph',
+      'image',
+      'paragraph',
+    ]);
+    expect(article.document.content?.[2]?.attrs?.assetId).not.toBe(article.coverId);
     expect(article.version).toBe(1);
     expect(await database.article.count()).toBe(beforeArticles + 1);
     expect(await database.revision.count({ where: { articleId: article.id } })).toBe(1);
@@ -1041,6 +1054,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       await request(`/articles/${article.id}/preview`, 'POST', { revisionId: article.revisionId }),
     );
     expect(preview.html).toContain('从灵感到文章');
+    expect(preview.html).toContain('alt="正文配图"');
     expect(preview.warnings).not.toContain('尚未设置封面；投递前需要补齐');
     expect(await database.delivery.count()).toBe(beforeDeliveries);
     await topics.processNext(async () => undefined);
@@ -1051,7 +1065,52 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     );
   });
 
-  it('封面失败保留文章，明确重试只重新生成封面且请求去重', async () => {
+  it('配图分散在不同段落，一张失败时仍保存成功的配图和稿件', async () => {
+    const task = await createTopic();
+    const before = { ...model.calls };
+    await topics.processNext(async () => undefined);
+    await processNext();
+    const row = await database.generationJob.findUniqueOrThrow({
+      where: { id: task.articleJobId! },
+    });
+    await database.generationJob.update({
+      where: { id: row.id },
+      data: {
+        result: {
+          ...(row.result as object),
+          document: {
+            type: 'doc',
+            content: ['开篇场景', '第一部分', '第二部分', '收束全文'].map((text) => ({
+              type: 'paragraph',
+              content: [{ type: 'text', text }],
+            })),
+          },
+        },
+      },
+    });
+    await topics.processNext(async () => undefined);
+    await processNext();
+    await topics.processNext(async () => undefined);
+    expect((await getTopic(task.id)).stage).toBe('ILLUSTRATION');
+    model.setNext({ nextImage: 'refused' });
+    const ready = await finishTopic(task.id);
+    expect(ready.state).toBe('SUCCEEDED');
+    expect(ready.warning).toContain('1/2 张');
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 3 });
+    const jobs = await database.generationJob.findMany({
+      where: { topicId: task.id, kind: 'ILLUSTRATION' },
+      orderBy: { topicBlockIndex: 'asc' },
+    });
+    expect(jobs.map((job) => [job.topicBlockIndex, job.sourceText])).toEqual([
+      [0, '开篇场景'],
+      [2, '第二部分'],
+    ]);
+    const article = await data<Article>(await request('/articles/' + ready.articleId));
+    const savedImage = article.document.content?.findIndex((block) => block.type === 'image');
+    expect(savedImage).toBe(jobs.find((job) => job.state === 'SUCCEEDED')!.topicBlockIndex! + 1);
+  });
+
+  it('封面失败保留文章，明确重试从图片阶段继续且请求去重', async () => {
     const task = await createTopic('关于专注的文章');
     const before = { ...model.calls };
     model.setNext({ nextImage: 'refused' });
@@ -1073,7 +1132,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
     expect(retried[0]!.articleJobId).toBe(task.articleJobId);
     const ready = await finishTopic(task.id);
     expect(ready.state).toBe('SUCCEEDED');
-    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 2 });
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 3 });
     expect(
       await database.generationJob.count({ where: { topicId: task.id, kind: 'ARTICLE' } }),
     ).toBe(1);
@@ -1095,7 +1154,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       await request(`/ai/topics/${task.id}/retry-cover`, 'POST', { requestKey: randomUUID() }),
     );
     expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
-    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 1 });
+    expect(model.calls).toEqual({ text: before.text + 1, image: before.image + 2 });
   });
 
   it('重启恢复冻结父任务及待执行封面，不盲目发起收费请求', async () => {
@@ -1117,7 +1176,7 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
       await request(`/ai/topics/${task.id}/retry-cover`, 'POST', { requestKey: randomUUID() }),
     );
     expect((await finishTopic(task.id)).state).toBe('SUCCEEDED');
-    expect(model.calls).toEqual({ text: before.text, image: before.image + 1 });
+    expect(model.calls).toEqual({ text: before.text, image: before.image + 2 });
   });
 
   it('两项成功后保存中断，可明确恢复保存并幂等取回稿件，不再调用模型', async () => {
@@ -1184,6 +1243,8 @@ describe('主题自动创作 / 真实 API、PostgreSQL 和隔离模型接口', (
 
   it('最终保存期间失去Worker执行权回滚新稿和完成状态，恢复保存也不重复收费', async () => {
     const task = await createTopic();
+    await topics.processNext(async () => undefined);
+    await processNext();
     await topics.processNext(async () => undefined);
     await processNext();
     await topics.processNext(async () => undefined);

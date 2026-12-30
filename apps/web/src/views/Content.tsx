@@ -116,9 +116,7 @@ export function Content({
             ) : !items.length ? (
               <div className="empty-content">
                 <Empty description="还没有文章" />
-                <p className="secondary">
-                  输入一个主题，让 AI 生成文章和封面；也可以新建文章自己写。
-                </p>
+                <p className="secondary">输入主题生成图文，也可以新建文章自己写。</p>
               </div>
             ) : (
               <div className="content-list">

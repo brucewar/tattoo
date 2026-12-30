@@ -116,26 +116,78 @@ export async function responseBytes(response: Response, maximum: number): Promis
   return Buffer.concat(chunks);
 }
 
+function articleInline(line: string): DocumentNode[] {
+  const content: DocumentNode[] = [];
+  let offset = 0;
+  for (const match of line.matchAll(/\*\*([^*]+)\*\*/g)) {
+    if (match.index > offset) content.push({ type: 'text', text: line.slice(offset, match.index) });
+    content.push({ type: 'text', text: match[1]!, marks: [{ type: 'bold' }] });
+    offset = match.index + match[0].length;
+  }
+  if (offset < line.length) content.push({ type: 'text', text: line.slice(offset) });
+  return content;
+}
+
+function articleParagraph(lines: string[]): DocumentNode {
+  const content: DocumentNode[] = [];
+  for (const [index, line] of lines.join('\n').trim().split('\n').entries()) {
+    if (index) content.push({ type: 'hardBreak' });
+    content.push(...articleInline(line));
+  }
+  return { type: 'paragraph', content };
+}
+
+function classifyArticleLine(line: string) {
+  const value = line.trim();
+  if (!value) return { type: 'empty', value } as const;
+  const heading = /^(#{1,3})\s+(.+)$/.exec(value);
+  if (heading)
+    return {
+      type: 'heading',
+      value: heading[2]!,
+      level: heading[1]!.length === 3 ? 3 : 2,
+    } as const;
+  const quote = /^>\s+(.+)$/.exec(value);
+  if (quote) return { type: 'blockquote', value: quote[1]! } as const;
+  const bullet = /^[-*+]\s+(.+)$/.exec(value);
+  if (bullet) return { type: 'bulletList', value: bullet[1]! } as const;
+  const ordered = /^([1-9]\d{0,8})\.\s+(.+)$/.exec(value);
+  if (ordered)
+    return { type: 'orderedList', value: ordered[2]!, start: Number(ordered[1]) } as const;
+  return { type: 'paragraph', value: line } as const;
+}
+
 export function textDocument(text: string): DocumentNode {
   const content: DocumentNode[] = [];
-  for (const part of text.replaceAll('\r\n', '\n').split(/\n\s*\n/)) {
-    const value = part.trim();
-    if (!value) continue;
-    const heading = /^(#{1,3})\s+([^\n]+)$/.exec(value);
-    if (heading) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(classifyArticleLine);
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index++]!;
+    if (line.type === 'empty') continue;
+    if (line.type === 'heading') {
       content.push({
         type: 'heading',
-        attrs: { level: heading[1]!.length === 3 ? 3 : 2 },
-        content: [{ type: 'text', text: heading[2]! }],
+        attrs: { level: line.level },
+        content: articleInline(line.value),
       });
+      continue;
+    }
+
+    const values = [line.value];
+    while (lines[index]?.type === line.type) values.push(lines[index++]!.value);
+    if (line.type === 'paragraph') {
+      content.push(articleParagraph(values));
+    } else if (line.type === 'blockquote') {
+      content.push({ type: 'blockquote', content: [articleParagraph(values)] });
     } else {
-      const lines = value.split('\n');
-      const children: DocumentNode[] = [];
-      for (const [index, line] of lines.entries()) {
-        if (index) children.push({ type: 'hardBreak' });
-        if (line) children.push({ type: 'text', text: line });
-      }
-      content.push({ type: 'paragraph', content: children });
+      content.push({
+        type: line.type,
+        ...(line.type === 'orderedList' ? { attrs: { start: line.start } } : {}),
+        content: values.map((value) => ({
+          type: 'listItem',
+          content: [articleParagraph([value])],
+        })),
+      });
     }
   }
   return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
@@ -462,7 +514,15 @@ export class OpenAiProvider {
     } else {
       const system =
         input.kind === 'ARTICLE'
-          ? `TASK:ARTICLE\n你是一位中文内容编辑。只输出一个 JSON 对象，严格包含 title、digest、body 三个字符串字段。摘要（digest）建议控制在 100 字符以内，不超过 ${WECHAT_DIGEST_MAX_LENGTH} 字符（含标点，按 UTF-16 代码单元计数，与本地 JavaScript 字符串 length 一致）。body 是纯文本正文，可用独立行的 ## 或 ### 标题并以空行分段。不要输出 HTML、外链图片、代码围栏或额外字段。不要捏造参考资料中不存在的事实来源。`
+          ? [
+              'TASK:ARTICLE',
+              '你是一位中文内容编辑。只输出一个 JSON 对象，严格包含 title、digest、body 三个字符串字段。',
+              `摘要（digest）建议控制在 100 字符以内，不超过 ${WECHAT_DIGEST_MAX_LENGTH} 字符（含标点，按 UTF-16 代码单元计数，与本地 JavaScript 字符串 length 一致）。`,
+              '用户明确指定篇幅、文风或结构时，按其要求写。默认正文约 400–700 字，简单主题可以更短；段落以 1–3 句为宜，删掉套话、重复例子和复述全文的结尾。',
+              '根据主题选一种合适的写法：从一个具体场景讲故事、围绕读者的真问题做问答、用短清单讲实操，或用短评讲清一个观点。开头直接进入主题。',
+              'body 使用纯文本并以空行分段。默认用 **重点短语** 点出一两处最重要的信息。按需要用独立行的 ## 或 ### 标题、以 - 或 1. 开始的连续列表，或以 > 开始的短摘句。标题、列表和摘句的标记后保留一个空格。',
+              '不要输出 HTML、外链图片、代码围栏或额外字段。不要捏造参考资料中不存在的事实来源。',
+            ].join('\n')
           : input.kind === 'DOUYIN_SCRIPT'
             ? 'TASK:DOUYIN_SCRIPT\n你是短视频编导。只根据提供的文章写一份 30 到 60 秒的中文竖屏视频口播稿和分镜。只输出严格 JSON，结构为 {"title":"标题","scenes":[{"narration":"可直接朗读的口播","visual":"一句简短的中文屏显文案","motionPrompt":"给视频模型的中文竖屏镜头描述"}]}。标题最多100字符，建议3到6个分镜。每镜口播建议15到45字、最多300字符，画面文案建议8到20字、最多160字符，每镜必填独立的 motionPrompt，写清 5 秒竖屏镜头里可见的主体、环境、动作、景别和镜头运动，保持全片视觉风格一致；不要让模型绘制文字或字幕。忠于原文，避免虚构事实、效果或来源。'
             : input.kind === 'REWRITE'

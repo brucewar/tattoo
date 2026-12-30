@@ -51,6 +51,7 @@ function readSelected(): string | null {
 const stepIndex: Record<TopicCreationTask['stage'], number> = {
   ARTICLE: 0,
   COVER: 1,
+  ILLUSTRATION: 1,
   SAVE: 2,
   DONE: 3,
 };
@@ -250,7 +251,9 @@ export function TopicCreation({
   return (
     <Sheet open={open} title="主题创作" width={820} footer={null} onCancel={onClose}>
       <p className="secondary">
-        输入一个主题，AI 自动构思文章并根据内容生成封面，完成后保存为可编辑的新稿件。
+        {isDemo
+          ? '输入一个主题，体验从创作到编辑稿件的流程。'
+          : '输入一个主题，AI 会生成文章、封面和最多两张正文配图，再保存为可编辑的稿件。'}
       </p>
       <p className="form-note">收起面板会保留本页输入，已提交的任务会在后台继续。</p>
       <label className="form-field">
@@ -268,7 +271,7 @@ export function TopicCreation({
       <p className="form-note">
         {isDemo
           ? '演示使用固定的本地文章与封面，不调用模型，也不产生服务费用。生成后可打开编辑并保存修订。'
-          : '会调用已配置的文本和图片模型，可能产生两项服务费用。无需提供资料或封面要求；生成后请审阅内容，再决定是否存入微信草稿。'}
+          : '每次创作调用一次文本模型和最多三次图片模型，可能按次计费。'}
       </p>
       {modelsError && <Alert type="error" showIcon message={modelsError} />}
       {!loadingModels && !modelsError && !configured && (
@@ -294,12 +297,12 @@ export function TopicCreation({
       <div className="modal-actions">
         <Button
           type="primary"
-          aria-label={pending ? '取回上次创作请求' : '生成文章和封面'}
+          aria-label={pending ? '取回上次创作请求' : '生成图文'}
           loading={busy}
           disabled={!pending && (loadingModels || !configured || active || !topic.trim())}
           onClick={create}
         >
-          {pending ? '取回上次创作请求' : '生成文章和封面'}
+          {pending ? '取回上次创作请求' : '生成图文'}
         </Button>
         <Button onClick={() => setVersion((current) => current + 1)} disabled={busy}>
           刷新创作任务
@@ -316,7 +319,7 @@ export function TopicCreation({
             size="small"
             current={stepIndex[task.stage]}
             status={['FAILED', 'UNCERTAIN'].includes(task.state) ? 'error' : 'process'}
-            items={[{ title: '生成文章' }, { title: '生成封面' }, { title: '保存成稿' }]}
+            items={[{ title: '生成文章' }, { title: '生成图片' }, { title: '保存成稿' }]}
           />
           {generationPending(task) && (
             <p role="status" className="secondary">
@@ -327,7 +330,9 @@ export function TopicCreation({
                   ? '正在根据主题构思并生成文章…'
                   : task.stage === 'COVER'
                     ? '文章已生成，正在根据内容生成封面…'
-                    : '图文已生成，正在保存新稿件…'}
+                    : task.stage === 'ILLUSTRATION'
+                      ? '正在为正文段落生成配图…'
+                      : '正在保存新稿件…'}
             </p>
           )}
           {task.error && (
@@ -337,26 +342,27 @@ export function TopicCreation({
               message={task.error}
             />
           )}
+          {task.warning && <Alert type="warning" showIcon message={task.warning} />}
           {task.canRetryCover && (
             <div className="topic-retry-cover">
               <p className="form-note">
-                已保留生成的文章。仅重新生成封面会发起一次新的图片请求，不会重新生成文章。
+                已保留生成的文章。重新生成封面后，会继续生成适合正文的配图。
                 {task.state === 'UNCERTAIN' && '上次调用可能已收费，请先核对模型服务记录。'}
               </p>
               <Button
-                aria-label="仅重新生成封面"
+                aria-label="重新生成封面"
                 disabled={busy || Boolean(pending)}
                 onClick={() =>
                   void submit({ action: 'retry-cover', requestKey: requestId(), taskId: task.id })
                 }
               >
-                仅重新生成封面
+                重新生成封面
               </Button>
             </div>
           )}
           {task.canResumeSave && (
             <div className="topic-resume-save">
-              <p className="form-note">文章与封面已保留，完成保存不会再次调用模型。</p>
+              <p className="form-note">可以用已生成的文章和图片完成保存，无需再次调用模型。</p>
               <Button
                 aria-label="完成成稿保存"
                 disabled={busy || Boolean(pending)}
@@ -376,7 +382,7 @@ export function TopicCreation({
           )}
           {task.state === 'SUCCEEDED' && task.articleId && (
             <div className="modal-actions">
-              <p className="secondary">文章和封面已保存，可打开检查、修改和预览。</p>
+              <p className="secondary">成稿已保存，可打开检查、修改和预览。</p>
               <Button
                 type="primary"
                 onClick={() => {
