@@ -13,7 +13,7 @@ export const topicCreationInput = z
   })
   .strict();
 export type TopicCreationInput = z.infer<typeof topicCreationInput>;
-export type TopicCreationStage = 'ARTICLE' | 'COVER' | 'SAVE' | 'DONE';
+export type TopicCreationStage = 'ARTICLE' | 'COVER' | 'ILLUSTRATION' | 'SAVE' | 'DONE';
 export type TopicCreationTask = {
   id: string;
   requestKey: string;
@@ -25,6 +25,7 @@ export type TopicCreationTask = {
   articleId: string | null;
   articleResult: Extract<AiGenerationResult, { type: 'article' }> | null;
   error: string | null;
+  warning: string | null;
   canRetryCover: boolean;
   canResumeSave: boolean;
   createdAt: string;

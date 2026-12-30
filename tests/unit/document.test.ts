@@ -110,8 +110,8 @@ describe('结构化稿件', () => {
       ),
     );
     expect(documentSchema.safeParse(document).success).toBe(true);
-    expect(renderDocument(document)).toContain(
-      '<strong>第一行</strong><br><strong>第二行</strong>',
+    expect(renderDocument(document)).toMatch(
+      /<strong style="color:(#[\da-f]{6});">第一行<\/strong><br><strong style="color:\1;">第二行<\/strong>/,
     );
     expect(
       documentSchema.safeParse(doc(paragraph({ type: 'hardBreak', marks: [{ type: 'unknown' }] })))
