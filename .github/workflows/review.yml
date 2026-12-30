@@ -33,7 +33,7 @@ jobs:
         github.event.workflow_run.conclusion == 'success') ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ vars.REVIEW_MODEL == 'glm-5.4' && 65 || 15 }}
     environment: delivery
     permissions:
       contents: read

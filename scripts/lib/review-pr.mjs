@@ -342,7 +342,7 @@ export async function inferReview(input, prompt, fetcher = fetch, retry = false)
       max_tokens: 16_384,
     }),
     redirect: 'error',
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(input.model === 'glm-5.4' ? 300_000 : 120_000),
   });
   if (!response.ok) throw new Error(`Review model request failed with HTTP ${response.status}`);
   const result = await response.json();
